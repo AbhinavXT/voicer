@@ -49,8 +49,10 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
         waiting.toList().also { waiting.clear() }.forEach { it(error) }
     }
 
-    override fun voices(language: Locale?, allowOnline: Boolean): List<VoiceInfo> =
-        installed()
+    override fun voices(language: Locale?, allowOnline: Boolean): List<VoiceInfo> {
+        val usable = usable()
+        if (usable.isEmpty() && language != null) return listOfNotNull(unnamedVoice(language))
+        return usable
             .filter { language == null || sameLanguage(it.locale, language) }
             .filter { allowOnline || !it.isNetworkConnectionRequired }
             .sortedWith(
@@ -61,14 +63,29 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
                     .thenBy { it.name }
             )
             .map { VoiceInfo(it.name, displayName(it), it.locale, it.isNetworkConnectionRequired) }
+    }
 
     // Some engines throw or return null here.
-    private fun installed(): List<Voice> =
-        runCatching { tts?.voices }.getOrNull().orEmpty().filterNotNull()
-            .filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+    private fun listed(): List<Voice> = runCatching { tts?.voices }.getOrNull().orEmpty().filterNotNull()
+
+    /** Google's engine marks online voices as not installed too, though they need no installing. */
+    private fun usable(): List<Voice> = listed().filter {
+        it.isNetworkConnectionRequired || TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+    }
+
+    /** Engines that list no voices at all can still know the language. */
+    private fun unnamedVoice(language: Locale): VoiceInfo? {
+        val known = listed().isEmpty() &&
+            (tts?.isLanguageAvailable(language) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+        return if (known) VoiceInfo(LANGUAGE + language.toLanguageTag(), language.displayName, language, false) else null
+    }
 
     override fun setVoice(id: String): Boolean {
-        val voice = installed().firstOrNull { it.name == id } ?: return false
+        if (id.startsWith(LANGUAGE)) {
+            val result = tts?.setLanguage(Locale.forLanguageTag(id.removePrefix(LANGUAGE)))
+            return result != null && result >= TextToSpeech.LANG_AVAILABLE
+        }
+        val voice = usable().firstOrNull { it.name == id } ?: return false
         return tts?.setVoice(voice) == TextToSpeech.SUCCESS
     }
 
@@ -126,6 +143,10 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
         val code = voice.name.substringAfter("-x-", "").takeWhile { it != '-' && it != '#' }
         val label = code.uppercase(Locale.ROOT).ifBlank { voice.name }
         return "$place · $label" + if (voice.isNetworkConnectionRequired) " (online)" else ""
+    }
+
+    private companion object {
+        const val LANGUAGE = "language:"
     }
 }
 

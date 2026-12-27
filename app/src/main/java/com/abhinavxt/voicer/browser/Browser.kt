@@ -2,6 +2,8 @@ package com.abhinavxt.voicer.browser
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +44,8 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
             )
             .build()
     )
+
+    private val main = Handler(Looper.getMainLooper())
 
     val tabs = mutableStateListOf<Tab>()
     var current by mutableStateOf<Tab?>(null)
@@ -286,11 +290,12 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
         }
 
         override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
-            // Gecko opens the session itself, and requires that it is not open yet.
+            // Gecko opens the session itself once it has this answer; only then can the tab be shown.
             val opened = createTab(tab)
             opened.url = uri
-            select(opened)
-            return GeckoResult.fromValue(opened.session)
+            val result = GeckoResult.fromValue(opened.session)
+            result.accept { main.post { if (opened in tabs) select(opened) } }
+            return result
         }
 
         override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String> {

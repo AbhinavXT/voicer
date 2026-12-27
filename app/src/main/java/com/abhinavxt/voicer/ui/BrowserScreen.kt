@@ -267,6 +267,8 @@ private fun AddressField(tab: Tab?, modifier: Modifier, onGo: (String) -> Unit) 
                     if (shown.text.isEmpty()) {
                         Text(
                             "Search or enter address",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
