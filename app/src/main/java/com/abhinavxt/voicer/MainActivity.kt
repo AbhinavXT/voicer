@@ -2,6 +2,7 @@ package com.abhinavxt.voicer
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -33,6 +34,12 @@ class MainActivity : ComponentActivity() {
                 BrowserScreen(app.browser, app.player, app.voices, selection, ::listen)
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The window outlives a change between light and dark; the status bar's icons have to follow it.
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {

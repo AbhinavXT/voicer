@@ -5,7 +5,7 @@ An Android browser that is always private and reads web pages aloud.
 - **Private, always.** Every tab is a Gecko private session. Cookies, cache and site storage stay in memory and
   are gone when the tabs close. There is no history, and screenshots are blocked.
   Storage that Gecko would back with files (IndexedDB, service workers) is off, so a few web apps may not work.
-- **Reads any page.** Tap the headphones to listen from what is on screen, or select text and choose
+- **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
 - **Neural voices.** Kokoro, Kitten and Piper voices in 24 languages, downloaded under Voice settings and run on the
@@ -42,3 +42,6 @@ engine only has to implement `TtsEngine`.
 
 Neural voices run on [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) and come from its GitHub releases. Each
 has its own licence, in its archive or on its model page. To add one, list it in `NeuralCatalog`.
+
+The app's font is [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next), under the SIL
+Open Font License in `app/src/main/assets/licenses`.

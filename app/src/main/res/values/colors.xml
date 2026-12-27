@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launcher_background">#4527A0</color>
+    <!-- As in ui/Theme.kt, for what Android draws: the first frame, and dialogs that pages open. -->
+    <color name="background">#FCFAFF</color>
+    <color name="accent">#4527A0</color>
 </resources>

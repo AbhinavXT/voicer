@@ -1,25 +1,33 @@
 package com.abhinavxt.voicer.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
@@ -39,8 +47,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.R
@@ -52,56 +67,77 @@ import com.abhinavxt.voicer.tts.VoiceStore
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** [onOpenPage] goes back to the page being read, when a tab other than the current one still shows it. */
 @Composable
-fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit)?, onVoice: () -> Unit) {
+fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit)?) {
     val loading = speech.status == SpeechStatus.LOADING
-    Surface(tonalElevation = 4.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
-            // Tapping the title goes back to the page being read, if a tab still shows it.
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = onOpenPage != null, onClickLabel = "Go to this page") { onOpenPage?.invoke() }
-                    .padding(horizontal = 8.dp)
-            ) {
-                Text(
-                    if (loading) "Getting the text…" else speech.title.ifBlank { "Reading aloud" },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
-                )
-                if (!loading) {
-                    val timer = if (speech.sleepMinutes > 0) "  •  ${speech.sleepMinutes} min timer" else ""
-                    Text(
-                        "Sentence ${speech.position + 1} of ${speech.total}$timer",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.surfaceContainer) {
+        Column {
+            LinearProgressIndicator(
+                progress = { if (speech.total == 0) 0f else (speech.position + 1f) / speech.total },
+                Modifier.fillMaxWidth().height(3.dp),
+                color = Marker.Word, trackColor = colors.outlineVariant,
+                strokeCap = StrokeCap.Butt, gapSize = 0.dp, drawStopIndicator = {},
+            )
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = player::stop) { Icon(painterResource(R.drawable.ic_close), "Stop reading") }
+                IconButton(onClick = player::stop) {
+                    Icon(painterResource(R.drawable.ic_close), "Stop reading", Modifier.size(20.dp))
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .clickable(enabled = onOpenPage != null, onClickLabel = "Go to this page") { onOpenPage?.invoke() }
+                        .padding(4.dp)
+                ) {
+                    Text(
+                        if (loading) "Getting the text…" else speech.title.ifBlank { "Reading aloud" },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (!loading) {
+                        val place = "${speech.position + 1} of ${speech.total}"
+                        Text(
+                            when {
+                                onOpenPage != null -> "Back to this page"
+                                speech.sleepMinutes > 0 -> "$place · ${speech.sleepMinutes} min timer"
+                                else -> "Sentence $place"
+                            },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (onOpenPage != null) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                }
                 IconButton(onClick = { player.skip(-1) }, enabled = !loading) {
                     Icon(painterResource(R.drawable.ic_previous), "Previous sentence")
                 }
-                if (loading) CircularProgressIndicator(Modifier.size(40.dp))
-                else FilledIconButton(onClick = player::toggle) {
-                    val playing = speech.status == SpeechStatus.PLAYING
-                    Icon(
-                        painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
-                        if (playing) "Pause" else "Play",
-                    )
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    if (loading) CircularProgressIndicator(Modifier.size(32.dp), Marker.Word)
+                    else FilledIconButton(
+                        onClick = player::toggle, Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(Marker.Sentence, Marker.Ink),
+                    ) {
+                        val playing = speech.status == SpeechStatus.PLAYING
+                        Icon(
+                            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                            if (playing) "Pause" else "Play",
+                        )
+                    }
                 }
                 IconButton(onClick = { player.skip(1) }, enabled = !loading) {
                     Icon(painterResource(R.drawable.ic_next), "Next sentence")
                 }
-                IconButton(onClick = onVoice) { Icon(Icons.Default.Settings, "Voice settings") }
             }
         }
     }
 }
+
+/** Voices shown before "Show all"; Kokoro alone brings dozens. */
+private const val FEW = 5
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,32 +156,26 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
 
     val installed by store.installed.collectAsState()
     var showDownloads by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
 
     LaunchedEffect(online, language, installed) { player.prepareVoices { voices = player.voices() } }
 
-    // Fully open at once, or the voice list would start out of sight.
+    // The voice in use is always among the few. Picking another must not reorder them, so it is looked up once.
+    val few = remember(voices) { (voices.filter { it.id == chosen } + voices.filter { it.id != chosen }).take(FEW) }
+
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Text("Speed ${label(speed)}")
-            Slider(
-                speed, { speed = tenth(it) }, valueRange = 0.5f..3f, onValueChangeFinished = { player.setSpeed(speed) },
-            )
-            Text("Pitch ${label(pitch)}")
-            Slider(
-                pitch, { pitch = tenth(it) }, valueRange = 0.5f..2f, onValueChangeFinished = { player.setPitch(pitch) },
-            )
-            Toggle("Mark each word as it is read", "Neural voices mark only the sentence", words) { words = it; settings.highlightWords = it }
-            Toggle("Allow online voices", "They send the page's text to the voice's provider", online) {
-                settings.allowOnline = it
-                online = it
+        LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
+            item { Text("Voice settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge) }
+            item {
+                Setting("Speed", speed, 0.5f..3f, { speed = it }) { player.setSpeed(speed) }
+                Setting("Pitch", pitch, 0.5f..2f, { pitch = it }) { player.setPitch(pitch) }
             }
-            if (speech.active) {
+            if (speech.active) item {
+                Text("Pause after", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                    Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Pause after")
                     for (minutes in listOf(0, 15, 30, 45, 60)) {
                         FilterChip(
                             selected = speech.sleepMinutes == minutes,
@@ -155,26 +185,42 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${language.displayLanguage} voices", Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                TextButton(onClick = { showDownloads = true }) { Text("Get neural voices") }
+            item {
+                Row(Modifier.padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${language.displayLanguage} voices", Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    FilledTonalButton(onClick = { showDownloads = true }) {
+                        Icon(Icons.Default.Add, null, Modifier.padding(end = 6.dp).size(18.dp))
+                        Text("Neural voices")
+                    }
+                }
             }
-        }
-        LazyColumn(Modifier.heightIn(max = 320.dp).padding(horizontal = 12.dp)) {
             if (voices.isEmpty()) item {
-                Text("None installed", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "None on this phone yet. Neural voices are free to download and sound natural.",
+                    Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            items(voices, key = { it.id }) { voice ->
-                val pick = { chosen = voice.id; player.setVoice(voice) }
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = pick),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = voice.id == chosen, onClick = pick)
-                    Text(voice.name)
+            items(if (showAll) voices else few, key = { it.id }) { voice ->
+                VoiceRow(voice, voice.id == chosen) { chosen = voice.id; player.setVoice(voice) }
+            }
+            if (!showAll && voices.size > FEW) item {
+                TextButton(onClick = { showAll = true }) { Text("Show all ${voices.size}") }
+            }
+            item {
+                Text(
+                    "While reading", Modifier.padding(top = 16.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Toggle("Mark each word as it is read", "Neural voices mark only the sentence", words) {
+                    words = it
+                    settings.highlightWords = it
+                }
+                Toggle("Allow online voices", "They send the page's text to the voice's provider", online) {
+                    settings.allowOnline = it
+                    online = it
                 }
             }
         }
@@ -183,20 +229,61 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title)
-            if (detail != null) {
-                Text(
-                    detail, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+private fun Setting(
+    name: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, onDone: () -> Unit,
+) {
+    Row(Modifier.padding(top = 12.dp)) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Text(timesLabel(value), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    }
+    Slider(
+        value, { onChange(tenth(it)) },
+        Modifier.semantics { contentDescription = name; stateDescription = timesLabel(value) },
+        valueRange = range, onValueChangeFinished = onDone,
+    )
+}
+
+@Composable
+private fun VoiceRow(voice: VoiceInfo, chosen: Boolean, onPick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (chosen) colors.secondaryContainer else colors.surfaceContainerLow)
+            .selectable(chosen, role = Role.RadioButton, onClick = onPick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(chosen, onClick = null)
+        // Engines name voices "Emma · United Kingdom, female (Kokoro)".
+        Column {
+            Text(voice.name.substringBefore(" · "), style = MaterialTheme.typography.titleSmall)
+            val detail = voice.name.substringAfter(" · ", "")
+            if (detail.isNotEmpty()) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        Switch(checked, onChange)
+    }
+}
+
+@Composable
+private fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked, onCheckedChange = null)
     }
 }
 
 private fun tenth(value: Float) = (value * 10).roundToInt() / 10f
-private fun label(value: Float) = String.format(Locale.getDefault(), "%.1f×", value)
+internal fun timesLabel(value: Float): String = String.format(Locale.getDefault(), "%.1f×", value)
