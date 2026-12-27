@@ -25,6 +25,7 @@
     switch (message.type) {
       case "extract": extract(message); break;
       case "more": more(message); break;
+      case "language": detectLanguage().then((lang) => reply({ type: "language", requestId: message.requestId, lang })); break;
       case "highlight": highlight(message); break;
       case "clear": clear(); break;
       case "keepPlace": VoicerPlace.start(reply, message.scroll); break;
@@ -39,7 +40,8 @@
   async function detectLanguage() {
     const declared = document.documentElement.lang || "";
     try {
-      const sample = blocks.map((b) => b.text).join(" ").slice(0, 2000);
+      const text = blocks.length ? blocks : VoicerExtract.readable().blocks;
+      const sample = text.map((b) => b.text).join(" ").slice(0, 2000);
       const found = await browser.i18n.detectLanguage(sample);
       const top = found.languages[0];
       if (found.isReliable && top && top.language !== "un") {
@@ -88,9 +90,22 @@
     const lang = await detectLanguage();
     reply({
       type: "text", requestId, title: document.title, lang,
-      blocks: blocks.map((b, id) => ({ id, text: b.text })),
+      blocks: blocks.map(described),
+      next: next(),
       startBlock: start.block, startOffset: start.offset,
     });
+  }
+
+  function described(block, id) {
+    return { id, text: block.text, heading: VoicerExtract.isHeading(block) };
+  }
+
+  function next() {
+    try {
+      return VoicerNext.find() || "";
+    } catch (e) {
+      return "";
+    }
   }
 
   /** The start of a selection, but only if it falls in or before a block that follows it closely. */
@@ -139,9 +154,9 @@
         fresh = added();
       }
     } catch (e) { /* The page is in flux: there is simply nothing more. */ }
-    const answer = fresh.map((block, i) => ({ id: blocks.length + i, text: block.text }));
+    const answer = fresh.map((block, i) => described(block, blocks.length + i));
     blocks.push(...fresh);
-    reply({ type: "more", requestId, blocks: answer });
+    reply({ type: "more", requestId, blocks: answer, next: next() });
   }
 
   function paint(name, range) {

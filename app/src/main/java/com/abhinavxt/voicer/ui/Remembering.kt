@@ -70,7 +70,7 @@ fun AskDialog(
         )
         Asking.ClearAll -> Triple(
             "Clear everything?",
-            "This closes all tabs, and also forgets the sites you asked Voicer to remember. You will have to sign in again.",
+            "This closes all tabs, and also forgets the sites you asked Voicer to remember and the words you taught it. You will have to sign in again.",
             "Clear everything",
         )
     }

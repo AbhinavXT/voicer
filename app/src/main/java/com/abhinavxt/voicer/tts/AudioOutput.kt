@@ -9,8 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** Plays [audio] to its end. Cancelling silences it at once. */
-suspend fun playAudio(audio: Audio, pitch: Float) = withContext(Dispatchers.Default) {
+/** Plays [audio] to its end, at a [volume] that may change meanwhile. Cancelling silences it at once. */
+suspend fun playAudio(audio: Audio, pitch: Float, volume: () -> Float) = withContext(Dispatchers.Default) {
     val samples = audio.samples
     if (samples.isEmpty()) return@withContext
     val minimum = AudioTrack.getMinBufferSize(
@@ -36,6 +36,7 @@ suspend fun playAudio(audio: Audio, pitch: Float) = withContext(Dispatchers.Defa
         .build()
     try {
         if (pitch != 1f) track.playbackParams = PlaybackParams().setSpeed(1f).setPitch(pitch)
+        track.setVolume(volume())
         track.play()
         // A track starts only once its buffer is full, so short speech needs silence behind it.
         val padded = samples.copyOf(samples.size + bufferFrames)
@@ -50,6 +51,7 @@ suspend fun playAudio(audio: Audio, pitch: Float) = withContext(Dispatchers.Defa
                 written += count
             }
             delay(POLL_MS)
+            track.setVolume(volume())
             val position = track.playbackHeadPosition
             stalled = if (position == heard) stalled + 1 else 0
             if (stalled * POLL_MS > STALL_MS) throw IOException("the phone's sound output stopped")

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -23,12 +24,17 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toDrawable
+import androidx.lifecycle.lifecycleScope
 import com.abhinavxt.voicer.browser.PageConnection
 import com.abhinavxt.voicer.browser.Prompts
 import com.abhinavxt.voicer.browser.SelectionMenu
+import com.abhinavxt.voicer.browser.Uploads
 import com.abhinavxt.voicer.ui.BrowserScreen
 import com.abhinavxt.voicer.ui.LockScreen
 import com.abhinavxt.voicer.ui.theme.VoicerTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VoicerApp
@@ -48,10 +54,9 @@ class MainActivity : ComponentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
 
-        prompts = Prompts(this).also { it.hidden = lock.locked }
+        prompts = Prompts(this, ::pickFiles).also { it.hidden = lock.locked }
         app.browser.prompts = prompts
         val selection = SelectionMenu(this) { listen(PageConnection.From.SELECTION) }
-        if (savedInstanceState == null) open(intent)
         setContent {
             val look = app.saved.look
             val dark = look.isDark(isSystemInDarkTheme())
@@ -64,7 +69,7 @@ class MainActivity : ComponentActivity() {
                     LockScreen(canAsk, { lock.ask(check::launch) }, ::setScreenLock, ::erase)
                 } else kept.SaveableStateProvider("browser") {
                     BrowserScreen(
-                        app.browser, app.player, app.voices, app.gestures, app.saved, selection, ::listen,
+                        app.browser, app.player, app.voices, app.words, app.saver, app.gestures, app.saved, selection, ::listen,
                         lock.enabled, ::toggleLock,
                     )
                 }
@@ -115,15 +120,35 @@ class MainActivity : ComponentActivity() {
         app.browser.preferDark(dark.takeUnless { followsSystem })
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        open(intent)
+    private var onPicked: ((List<Uri>) -> Unit)? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val answer = onPicked ?: return@registerForActivityResult
+        onPicked = null
+        val data = result.data?.takeIf { result.resultCode == RESULT_OK }
+        val many = data?.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
+        val picked = many ?: listOfNotNull(data?.data)
+        if (picked.isEmpty()) return@registerForActivityResult answer(emptyList())
+        lifecycleScope.launch {
+            val copies = withContext(Dispatchers.IO) { picked.map { runCatching { Uploads.copy(this@MainActivity, it) } } }
+            if (copies.any { it.isFailure }) say("A file could not be opened")
+            answer(copies.mapNotNull { it.getOrNull() })
+        }
     }
 
-    private fun open(intent: Intent) {
-        val url = intent.dataString?.takeIf { intent.action == Intent.ACTION_VIEW }
-        if (url != null) app.browser.newTab(url)
+    private fun pickFiles(types: Array<String>, many: Boolean, answer: (List<Uri>) -> Unit) {
+        // A page that asks again takes its first question back.
+        onPicked?.invoke(emptyList())
+        onPicked = answer
+        val ask = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(types.singleOrNull() ?: "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many)
+        if (types.size > 1) ask.putExtra(Intent.EXTRA_MIME_TYPES, types)
+        runCatching { picker.launch(ask) }.onFailure {
+            onPicked = null
+            answer(emptyList())
+        }
     }
+
+    private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private fun listen(from: PageConnection.From) {
         // Only for the playback controls; reading works without it.
@@ -134,7 +159,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         app.browser.prompts = null
         // Closed for good, and nothing is being read: the private session is over.
-        if (isFinishing && !app.player.state.value.active) app.browser.closeEverything()
+        if (isFinishing && !app.player.state.value.active && app.saver.progress.value == null) app.browser.closeEverything()
         super.onDestroy()
     }
 }

@@ -23,7 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -61,6 +62,8 @@ class SpeechService : Service() {
                 override fun onStop() = player.stop()
                 override fun onSkipToNext() = player.skip(1)
                 override fun onSkipToPrevious() = player.skip(-1)
+                override fun onFastForward() = player.skipParagraph(1)
+                override fun onRewind() = player.skipParagraph(-1)
             })
             setMetadata(
                 MediaMetadata.Builder()
@@ -73,7 +76,8 @@ class SpeechService : Service() {
         registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         startForeground(NOTIFICATION, notification(player.state.value.status))
         scope.launch {
-            player.state.distinctUntilChangedBy { it.status }.collect { follow(it.status) }
+            combine(player.state, app.saver.progress) { speech, saving -> speech.status to (saving != null) }
+                .distinctUntilChanged().collect { (status, saving) -> follow(status, saving) }
         }
     }
 
@@ -87,30 +91,32 @@ class SpeechService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun follow(status: SpeechStatus) {
+    private fun follow(status: SpeechStatus, saving: Boolean) {
+        // The limit only matters if something goes wrong; it is far longer than one page takes.
+        if (saving) wakeLock.acquire(4 * 60 * 60 * 1000L)
         when (status) {
             SpeechStatus.IDLE -> {
-                stopSelf()
-                return
+                focus.onPaused()
+                if (!saving) return stopSelf()
             }
             SpeechStatus.LOADING -> Unit
             SpeechStatus.PLAYING -> {
                 focus.onPlaying()
-                // The limit only matters if something goes wrong; it is far longer than one page takes.
                 wakeLock.acquire(4 * 60 * 60 * 1000L)
             }
             SpeechStatus.PAUSED -> {
                 focus.onPaused()
-                if (wakeLock.isHeld) wakeLock.release()
+                if (wakeLock.isHeld && !saving) wakeLock.release()
             }
         }
-        val playing = status != SpeechStatus.PAUSED
+        val playing = status == SpeechStatus.PLAYING || status == SpeechStatus.LOADING
         media.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(
                     PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
                         PlaybackState.ACTION_STOP or PlaybackState.ACTION_SKIP_TO_NEXT or
-                        PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_FAST_FORWARD or
+                        PlaybackState.ACTION_REWIND
                 )
                 .setState(
                     if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
@@ -126,6 +132,17 @@ class SpeechService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
+        // A page is being made into a file, and none is read.
+        if (status == SpeechStatus.IDLE) {
+            return Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_headphones)
+                .setContentTitle("Saving audio")
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .build()
+        }
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_headphones)
             .setContentTitle(if (paused) "Reading paused" else "Reading aloud")
@@ -153,7 +170,10 @@ class SpeechService : Service() {
     }
 
     /** Swiping the app away ends the private session, speech included. */
-    override fun onTaskRemoved(rootIntent: Intent?) = app.browser.closeEverything()
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        app.saver.cancel()
+        app.browser.closeEverything()
+    }
 
     override fun onDestroy() {
         scope.cancel()

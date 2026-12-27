@@ -27,14 +27,6 @@ SHIM = """
 function testPort() {
   const on = [];
   document.addEventListener("to-page", (e) => on.forEach((f) => f(JSON.parse(e.detail))));
-  document.addEventListener("probe", () => {
-    const h = {};
-    for (const n of ["voicer-sentence", "voicer-word"]) {
-      const v = CSS.highlights.get(n);
-      h[n] = v ? [...v].map((r) => r.toString()).join("|") : null;
-    }
-    document.documentElement.dataset.probe = JSON.stringify(h);
-  });
   return {
     onMessage: { addListener: (f) => on.push(f) },
     onDisconnect: { addListener: () => {} },
@@ -49,8 +41,14 @@ def extension():
     shutil.copytree(SOURCE, out)
     manifest = json.loads((out / "manifest.json").read_text())
     manifest["permissions"] = ["<all_urls>"]
-    # It has no page to be tested through, and needs the app.
-    del manifest["background"]
+    # The rest has no page to be tested through, and needs the app.
+    manifest["permissions"] += ["webRequest", "webRequestBlocking"]
+    manifest["background"]["scripts"] = ["block.js"]
+    blocker = (out / "block.js").read_text()
+    # The app never answers here, so blocking stays as it starts out: on.
+    assert blocker.count("  connect();\n})();") == 1
+    (out / "block.js").write_text(blocker.replace("  connect();\n})();", "})();"))
+    (out / "hosts.txt").write_text("# test\nlocalhost\n")
     (out / "manifest.json").write_text(json.dumps(manifest))
     script = (out / "content.js").read_text()
     call = 'browser.runtime.connectNative("browser")'
@@ -80,8 +78,10 @@ class Page:
         return self.wait(lambda m: m.get("requestId") == request)
 
     def painted(self):
-        return json.loads(self.d.execute_script(
-            "document.dispatchEvent(new Event('probe')); return document.documentElement.dataset.probe"))
+        # As the page sees it: extensions cannot go through these sets in every Firefox.
+        return self.d.execute_script("""
+            const text = (name) => CSS.highlights.has(name) ? [...CSS.highlights.get(name)].join("|") : null;
+            return Object.fromEntries(["voicer-sentence", "voicer-word"].map((name) => [name, text(name)]));""")
 
 
 def main():
@@ -106,6 +106,8 @@ def main():
         chapter(driver, base)
         late(driver, base)
         place(driver, base)
+        following(driver, base)
+        blocking(driver, base)
     finally:
         driver.quit()
     print("reader: all checks passed")
@@ -162,7 +164,7 @@ def article(driver, base):
     assert page.ask(6, type="more")["blocks"] == []
     driver.execute_script(
         "const p = document.createElement('p'); p.textContent = 'Loaded later.'; document.querySelector('.post').append(p)")
-    assert page.ask(7, type="more")["blocks"] == [{"id": 9, "text": "Loaded later."}]
+    assert page.ask(7, type="more")["blocks"] == [{"id": 9, "text": "Loaded later.", "heading": False}]
     assert page.ask(8, type="more")["blocks"] == []
     driver.execute_script("document.querySelector('.post').lastChild.remove()")
     page.send(type="clear")
@@ -218,6 +220,49 @@ def place(driver, base):
     driver.execute_script("scrollTo(0, 100)")
     time.sleep(3.5)
     assert page.wait(lambda m: True)["scroll"] == 500
+
+
+def following(driver, base):
+    """Only a plain link to the next part, on the same site, is told to the app."""
+    page = Page(driver, base + "/chapter.html")
+    n = 0
+
+    def next_with(html, head=""):
+        nonlocal n
+        n += 1
+        driver.execute_script("""
+            document.querySelectorAll('.t').forEach((e) => e.remove());
+            for (const [to, html] of [[document.head, arguments[1]], [document.body, arguments[0]]]) {
+              const t = document.createElement('template'); t.innerHTML = html;
+              for (const e of [...t.content.children]) { e.classList.add('t'); to.append(e); }
+            }""", html, head)
+        got = page.ask(n, type="extract", **{"from": "top"})
+        assert got["blocks"][0]["heading"] and not got["blocks"][1]["heading"], got["blocks"][:2]
+        return got["next"].replace(base, "")
+
+    for html in ("<a href='/2'>Next</a>", "<a href='/2'>Next Chapter »</a>", "<a href='/2'><span>Next</span> →</a>",
+                 "<a href='/2' aria-label='Next page'>›</a>", "<a href='/2'>Next: Chapter 10</a>", "<a href='/2'>下一章</a>",
+                 "<a href='/2'>Nächstes Kapitel</a>", "<a rel='next' href='/2'>Chapter 10: The Sea</a>",
+                 "<a href='/2'>Next</a><a href='/1'>Previous</a>"):
+        assert next_with(html) == "/2", html
+    for html in ("<a href='/2'>Next steps for your garden</a>", "<a href='https://example.org/2'>Next</a>",
+                 "<a href='#'>Next</a>", "<a href='javascript:go()'>Next</a>", "<a href='/chapter.html#x'>Next</a>",
+                 "<a rel='next' href='/2'>Ten soups for winter</a>", "<a href='/2' style='display:none'>Next</a>",
+                 "<div class='comments'><a href='/2'>Next</a></div>", "<a href='/2'>Continue reading</a>"):
+        assert next_with(html) == "", html
+    assert next_with("<a href='/3'>Next</a>", "<link rel='next' href='/2'>") == "/2"
+    assert page.ask(99, type="language")["lang"].startswith("en")
+
+
+def blocking(driver, base):
+    """Requests to a listed host fail, and others do not."""
+    Page(driver, base + "/chapter.html")
+    get = """const done = arguments[1];
+        fetch(arguments[0], { mode: 'no-cors' }).then(() => done('loaded'), () => done('blocked'))"""
+    assert driver.execute_async_script(get, base + "/page.html") == "loaded"
+    listed = base.replace("127.0.0.1", "localhost") + "/page.html"
+    assert driver.execute_async_script(get, listed) == "blocked"
+    assert driver.execute_async_script(get, listed.replace("localhost", "ads.localhost")) == "blocked"
 
 
 main()

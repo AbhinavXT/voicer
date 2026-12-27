@@ -20,6 +20,8 @@ object MemoryOnly {
           dom.fs.enabled: false
           browser.privatebrowsing.forceMediaMemoryCache: true
           browser.cache.disk.enable: false
+          browser.translations.enable: true
+          browser.translations.automaticallyPopup: false
     """.trimIndent()
 
     /** The settings file Gecko reads as it starts. */

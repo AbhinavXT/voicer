@@ -9,29 +9,30 @@ import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
 import java.io.IOException
 
-/** Runs downloaded voices with Sherpa-ONNX. Holds one model at a time. */
+/** Runs downloaded voices with Sherpa-ONNX. Holds two models at most: a story's narrator and its dialogue take turns. */
 class SherpaSynthesizer(private val store: VoiceStore) : Synthesizer {
-    private var loaded: OfflineTts? = null
-    private var loadedConfig: OfflineTtsConfig? = null
+    /** The one used last is last. */
+    private val loaded = LinkedHashMap<OfflineTtsConfig, OfflineTts>()
 
     override fun generate(voice: NeuralVoice, text: String, speed: Float): Audio {
         val config = config(voice)
         // Kokoro speaks one language per load, so another speaker can mean loading it again.
-        if (config != loadedConfig) {
-            release()
-            // Checked here because the native code can end the whole app over a missing file.
-            if (!store.isComplete(voice.model)) throw IOException("it is no longer on the phone")
-            loaded = OfflineTts(config = config)
-            loadedConfig = config
-        }
-        val made = loaded!!.generate(text, voice.speaker, speed)
+        val model = loaded.remove(config) ?: load(voice, config)
+        loaded[config] = model
+        val made = model.generate(text, voice.speaker, speed)
         return Audio(made.samples, made.sampleRate)
     }
 
+    private fun load(voice: NeuralVoice, config: OfflineTtsConfig): OfflineTts {
+        while (loaded.size > 1) loaded.remove(loaded.keys.first())?.release()
+        // Checked here because the native code can end the whole app over a missing file.
+        if (!store.isComplete(voice.model)) throw IOException("it is no longer on the phone")
+        return OfflineTts(config = config)
+    }
+
     override fun release() {
-        loaded?.release()
-        loaded = null
-        loadedConfig = null
+        loaded.values.forEach { it.release() }
+        loaded.clear()
     }
 
     private fun config(voice: NeuralVoice): OfflineTtsConfig {

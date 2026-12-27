@@ -8,6 +8,8 @@ core = "1.19.1"
 coroutines = "1.10.2"
 sherpaOnnx = "1.12.20"
 commonsCompress = "1.28.0"
+jsoup = "1.21.2"
+pdfbox = "2.0.27.0"
 junit = "4.13.2"
 json = "20250517"
 robolectric = "4.18.1"
@@ -24,6 +26,8 @@ coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutin
 coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 sherpa-onnx = { group = "com.k2fsa", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+pdfbox = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfbox" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 json = { group = "org.json", name = "json", version.ref = "json" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }

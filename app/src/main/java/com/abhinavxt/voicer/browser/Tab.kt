@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhinavxt.voicer.document.OpenDocument
 import org.mozilla.geckoview.GeckoSession
 
 /** An open page. Exists only in memory. */
@@ -20,6 +21,13 @@ class Tab(val id: Int, val session: GeckoSession, val openedBy: Tab?) {
 
     /** The page script of the document now shown, once it has loaded. */
     var page by mutableStateOf<PageConnection?>(null)
+
+    /** Shown in place of the page: a file, or the page's own text on its own. */
+    var document by mutableStateOf<OpenDocument?>(null)
+    var desktop by mutableStateOf(false)
+    /** The browser is showing a PDF, which has no page script. */
+    var pdf by mutableStateOf(false)
+    var translated by mutableStateOf(false)
 
     val label get() = title.ifBlank { url.ifBlank { "New tab" } }
 }

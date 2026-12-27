@@ -65,6 +65,24 @@ import com.abhinavxt.voicer.tts.VoiceInfo
 import com.abhinavxt.voicer.tts.VoiceSource
 import com.abhinavxt.voicer.tts.VoiceStore
 import kotlinx.coroutines.MainScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.abhinavxt.voicer.browser.BrowseSettings
+import com.abhinavxt.voicer.browser.ReadingQueue
+import com.abhinavxt.voicer.browser.SealedFile
+import com.abhinavxt.voicer.browser.SearchEngine
+import com.abhinavxt.voicer.document.OpenDocument
+import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.Word
+import com.abhinavxt.voicer.tts.Words
+import com.abhinavxt.voicer.ui.BrowsingSheet
+import com.abhinavxt.voicer.ui.PlayerBar
+import com.abhinavxt.voicer.ui.QueueSheet
+import com.abhinavxt.voicer.ui.ReaderView
+import com.abhinavxt.voicer.ui.WordsSheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -380,5 +398,109 @@ class ScreensTest {
         assertEquals("gCasey", settings.voiceFor(Locale.getDefault().language))
         list.performScrollToNode(hasText("This phone's own"))
         picture("voices-end")
+    }
+
+    // Listening
+
+    private val quiet = object : TtsEngine {
+        val spoken = mutableListOf<String>()
+        override fun prepare(onReady: (String?) -> Unit) = onReady(null)
+        override fun voices(language: Locale?, allowOnline: Boolean) = listOf(VoiceInfo("v", "v", Locale.US, false))
+        override fun setVoice(id: String) = true
+        override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) { spoken += text }
+        override fun stop() = Unit
+    }
+
+    @Test
+    fun `text on its own is marked, resized, and read on from a tap`() {
+        val document = OpenDocument(
+            "Title", "en", listOf(Block(0, "Chapter", heading = true)) + (1..40).map { Block(it, "Paragraph $it is here. It goes on.") },
+        )
+        val settings = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
+        val player = SpeechPlayer(quiet, StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE)), MainScope()) {}
+        compose.setContent { VoicerTheme { ReaderView(document, settings, player::goTo) } }
+        player.play(player.begin(), document.text(true), document)
+        player.goTo(1, 0)
+        picture("reader")
+        compose.onNodeWithText("Paragraph 3 is here. It goes on.").performTouchInput { click(centerLeft) }
+        assertEquals("Paragraph 3 is here.", quiet.spoken.last())
+        player.goTo(30, 0)
+        compose.waitForIdle()
+        compose.onNodeWithText("Paragraph 30 is here. It goes on.").assertExists()
+        compose.onNodeWithContentDescription("Larger text").performClick()
+        assertTrue(settings.textSize > 1f)
+        player.stop()
+        assertNull(document.mark)
+    }
+
+    @Test
+    fun `the player shows the time left, and skips`() {
+        val player = SpeechPlayer(quiet, StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE)), MainScope()) {}
+        val document = OpenDocument("Title", "en", (0..200).map { Block(it, "This is paragraph $it, which says a little.") })
+        player.play(player.begin(), document.text(true), document)
+        var next = 0
+        compose.setContent { VoicerTheme { PlayerBar(player.state.collectAsState().value, player, null) { next++ } } }
+        compose.onNodeWithText("min left", substring = true).performClick()
+        compose.onNodeWithContentDescription("Next paragraph").performClick()
+        assertEquals("This is paragraph 1, which says a little.", quiet.spoken.last())
+        compose.onNodeWithText("Sentence 2 of 201").assertExists()
+        picture("player")
+        compose.onNodeWithContentDescription("Next page, or next in the queue").performScrollTo().performClick()
+        assertEquals(1, next)
+        player.setSleepAtEnd()
+        compose.onNodeWithText("then stops", substring = true).assertExists()
+    }
+
+    @Test
+    fun `the queue is played, sorted and emptied`() {
+        val queue = ReadingQueue()
+        assertTrue(queue.add("First", "https://example.com/1") && queue.add("Second", "https://example.com/2"))
+        assertFalse("twice", queue.add("First", "https://example.com/1"))
+        val played = mutableListOf<String>()
+        compose.setContent { VoicerTheme { QueueSheet(queue.all, { played += it.title }, queue::moveUp, queue::remove) {} } }
+        picture("queue")
+        compose.onNodeWithContentDescription("Move Second up").performClick()
+        assertEquals(listOf("Second", "First"), queue.all.map { it.title })
+        compose.onNodeWithText("First").performClick()
+        compose.onNodeWithContentDescription("Remove Second").performClick()
+        assertEquals("First", queue.next()?.title)
+        assertNull(queue.next())
+        assertEquals(listOf("First"), played)
+    }
+
+    @Test
+    fun `words are taught, kept encrypted, and forgotten`() {
+        val key = javax.crypto.spec.SecretKeySpec(ByteArray(32), "AES")
+        val file = File(context.filesDir, "words")
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        fun words() = Words(SealedFile(file) { key }, kotlinx.coroutines.CoroutineScope(dispatcher), dispatcher) { error(it) }
+        val words = words()
+        compose.setContent { VoicerTheme { WordsSheet(words.all, words::set, words::remove) {} } }
+        compose.onNodeWithText("Written").performTextInput("Siobhan")
+        compose.onNodeWithText("Said").performTextInput("Shi vawn")
+        compose.onNodeWithText("Add").performClick()
+        picture("words")
+        assertEquals(listOf(Word("Siobhan", "Shi vawn")), words().all)
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("Siobhan"))
+        compose.onNodeWithContentDescription("Remove Siobhan").performClick()
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `searches can go to a server of one's own`() {
+        fun saved() = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
+        val now = saved()
+        val ads = mutableListOf<Boolean>()
+        compose.setContent { VoicerTheme { BrowsingSheet(now, { ads += it }) {} } }
+        picture("browsing")
+        compose.onNodeWithText("Block ads").performClick()
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("Your own"))
+        compose.onNodeWithText("Your own").performClick()
+        assertEquals(SearchEngine.DUCKDUCKGO.address, saved().searchAddress)
+        list.performScrollToNode(hasSetTextAction())
+        compose.onNode(hasSetTextAction()).performTextInput("https://s.example.org/?q=%s")
+        assertEquals("https://s.example.org/?q=%s", saved().searchAddress)
+        assertEquals(listOf(false), ads)
     }
 }

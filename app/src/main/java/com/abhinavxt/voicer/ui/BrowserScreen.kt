@@ -4,6 +4,8 @@ import android.net.Uri
 import android.view.inputmethod.EditorInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,23 +34,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -97,22 +95,29 @@ import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.PageConnection.From
 import com.abhinavxt.voicer.browser.Tab
 import com.abhinavxt.voicer.browser.SelectionMenu
+import com.abhinavxt.voicer.browser.Uploads
+import com.abhinavxt.voicer.document.DocumentReader
 import com.abhinavxt.voicer.gesture.GestureAction
 import com.abhinavxt.voicer.gesture.Gestures
 import com.abhinavxt.voicer.gesture.Stroke
+import com.abhinavxt.voicer.tts.AudioSaver
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.VoiceStore
+import com.abhinavxt.voicer.tts.Words
 import com.abhinavxt.voicer.ui.theme.Marker
 import com.abhinavxt.voicer.ui.theme.SavedLook
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoView
+import java.io.IOException
 
 @Composable
 fun BrowserScreen(
     browser: Browser,
     player: SpeechPlayer,
     voices: VoiceStore,
+    words: Words,
+    saver: AudioSaver,
     gestures: Gestures,
     saved: SavedLook,
     selection: SelectionMenu,
@@ -122,11 +127,18 @@ fun BrowserScreen(
 ) {
     val tab = browser.current
     val speech by player.state.collectAsState()
+    val saving by saver.progress.collectAsState()
     var showTabs by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var showRemembered by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
     var showGestures by remember { mutableStateOf(false) }
+    var showBrowsing by remember { mutableStateOf(false) }
+    var showWords by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
+    /** The tab to look for words in, and to translate. */
+    var finding by remember { mutableStateOf<Tab?>(null) }
+    var translating by remember { mutableStateOf<Tab?>(null) }
     var drawn by remember { mutableStateOf(emptyList<Stroke>()) }
     var editing by remember { mutableStateOf(false) }
     var greeted by rememberSaveable { mutableStateOf(false) }
@@ -138,34 +150,59 @@ fun BrowserScreen(
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     // Nothing is lost that was not going to be, unless sites are remembered.
-    val onClear = { if (browser.remembered.all.isEmpty()) browser.clearEverything() else asking = Asking.ClearAll }
+    val onClear = { if (browser.keepsSomething) asking = Asking.ClearAll else browser.clearEverything() }
+    val context = LocalContext.current
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file != null) browser.openFile(Uploads.nameOf(context, file)) {
+            context.contentResolver.openInputStream(file) ?: throw IOException()
+        }
+    }
 
     HideSystemBars(fullScreen)
     BackHandler(enabled = browser.canGoBack) { browser.back() }
     BackHandler(enabled = editing) { editing = false }
+    BackHandler(enabled = finding != null) { finding = null }
+    // What is looked for is on that page.
+    LaunchedEffect(tab, tab?.url, tab?.document) { finding = null }
 
+    val canListen = tab != null && (tab.page != null || tab.document != null || tab.pdf) && !speech.active
     val actions: @Composable RowScope.() -> Unit = {
         Actions(
             browser, tab,
             // While something is read, the button would lose the listener's place. Stop comes first.
-            canListen = tab?.page != null && !speech.active,
+            canListen = canListen,
             // The setting changes only in the voice sheet.
             speed = if (speech.active) remember(showVoice) { player.settings.speed } else null,
             onListen = onListen,
             onTabs = { showTabs = true },
             onVoice = { showVoice = true },
-            onRemember = {
-                val known = tab?.let(browser::rememberedSite)
-                if (known != null) asking = Asking.Remember(known.name, known.keeps)
-                else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
-            },
-            onRemembered = { showRemembered = true },
-            onTheme = { showTheme = true },
-            onGestures = { showGestures = true },
-            appLock = appLock,
-            onAppLock = onAppLock,
-            onClear = onClear,
-        )
+        ) {
+            Menu(
+                browser, tab, canListen, saving != null, appLock,
+                onListen = onListen,
+                onOpenFile = { openFile.launch(DocumentReader.TYPES) },
+                onQueue = { showQueue = true },
+                onRecord = {
+                    if (saving != null) saver.cancel()
+                    else tab?.let { browser.text(it) { text -> browser.recording = text } }
+                },
+                onFind = { finding = tab },
+                onTranslate = { translating = tab },
+                onRemember = {
+                    val known = tab?.let(browser::rememberedSite)
+                    if (known != null) asking = Asking.Remember(known.name, known.keeps)
+                    else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
+                },
+                onVoice = { showVoice = true },
+                onWords = { showWords = true },
+                onBrowsing = { showBrowsing = true },
+                onRemembered = { showRemembered = true },
+                onTheme = { showTheme = true },
+                onGestures = { showGestures = true },
+                onAppLock = onAppLock,
+                onClear = onClear,
+            )
+        }
     }
 
     fun perform(action: GestureAction) {
@@ -183,7 +220,7 @@ fun BrowserScreen(
             GestureAction.LISTEN -> when {
                 speech.status == SpeechStatus.PAUSED -> player.resume()
                 speech.active -> player.pause()
-                tab?.page != null -> onListen(From.SCREEN)
+                canListen -> onListen(From.SCREEN)
             }
         }
     }
@@ -195,8 +232,10 @@ fun BrowserScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AddressBar(tab, editing, { editing = it }, Modifier.weight(1f)) { typed ->
-                        Address.resolve(typed)?.let { browser.load(it) }
+                    val searched = finding
+                    if (searched != null) FindBar(searched.session.finder, Modifier.weight(1f)) { finding = null }
+                    else AddressBar(tab, editing, { editing = it }, Modifier.weight(1f)) { typed ->
+                        Address.resolve(typed, browser.settings.searchAddress)?.let { browser.load(it) }
                     }
                     if (wide) actions()
                 }
@@ -217,7 +256,13 @@ fun BrowserScreen(
                     },
                 )
             ) {
-                if (tab == null || tab.url.isBlank()) {
+                val document = tab?.document
+                if (document != null) {
+                    ReaderView(document, browser.settings) { block, offset ->
+                        // Tapping a sentence goes on from there, if this is what is being read.
+                        if (browser.readingTab === tab) player.goTo(block, offset)
+                    }
+                } else if (tab == null || tab.url.isBlank()) {
                     StartPage(
                         greeted, { greeted = true },
                         onSearch = { editing = true }, onVoice = { showVoice = true },
@@ -226,7 +271,8 @@ fun BrowserScreen(
                     Page(tab, selection)
                 }
                 gestures.all[drawn]?.let { GestureHint(drawn, it, Modifier.align(Alignment.Center)) }
-                if (!fullScreen && tab?.loading == true) {
+                if (browser.opening) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+                else if (!fullScreen && tab?.loading == true && document == null) {
                     LinearProgressIndicator(
                         progress = { tab.progress / 100f }, Modifier.fillMaxWidth().height(3.dp),
                         strokeCap = StrokeCap.Butt, gapSize = 0.dp, drawStopIndicator = {},
@@ -235,12 +281,14 @@ fun BrowserScreen(
             }
             if (!fullScreen) {
                 // Not animated: the page would be laid out again for every frame.
+                saving?.let { SavingBar(it, saver::cancel) }
                 if (speech.active) {
                     val reading = browser.readingTab
                     PlayerBar(
                         speech, player,
                         // Only from another page: on this one there is nowhere to go.
                         onOpenPage = reading?.takeIf { it !== tab }?.let { { browser.select(it) } },
+                        onNext = browser::skipToNext,
                     )
                 }
                 // Typing needs the room more.
@@ -272,6 +320,23 @@ fun BrowserScreen(
     if (showTheme) ThemeSheet(saved.look, saved::change) { showTheme = false }
     if (showGestures) GesturesSheet(gestures) { showGestures = false }
     if (showVoice) VoiceSheet(player, voices) { showVoice = false }
+    if (showBrowsing) BrowsingSheet(browser.settings, browser.blocker::set) { showBrowsing = false }
+    if (showWords) WordsSheet(words.all, words::set, words::remove) { showWords = false }
+    if (showQueue) {
+        QueueSheet(
+            browser.queue.all, onPlay = { showQueue = false; browser.play(it) },
+            onUp = browser.queue::moveUp, onRemove = browser.queue::remove, onClose = { showQueue = false },
+        )
+    }
+    browser.download?.let { DownloadDialog(it, browser::saveDownload, browser::readDownload, browser::discardDownload) }
+    browser.heldLink?.let { link ->
+        LinkDialog(
+            link, onOpen = { browser.newTab(link.url) }, onQueue = { browser.queueUp(link.title, link.url) },
+            onClose = { browser.heldLink = null },
+        )
+    }
+    translating?.let { TranslateDialog(browser, it) { translating = null } }
+    browser.recording?.let { RecordDialog(it, player, saver) { browser.recording = null } }
 }
 
 @Composable
@@ -303,15 +368,8 @@ private fun Actions(
     onListen: (From) -> Unit,
     onTabs: () -> Unit,
     onVoice: () -> Unit,
-    onRemember: () -> Unit,
-    onRemembered: () -> Unit,
-    onTheme: () -> Unit,
-    onGestures: () -> Unit,
-    appLock: Boolean,
-    onAppLock: () -> Unit,
-    onClear: () -> Unit,
+    menu: @Composable () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
     IconButton(onClick = { browser.back() }, enabled = browser.canGoBack) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
     }
@@ -346,34 +404,7 @@ private fun Actions(
             Text(if (count > 99) "∞" else "$count", style = MaterialTheme.typography.labelSmall)
         }
     }
-    Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-            @Composable
-            fun item(text: String, enabled: Boolean = true, danger: Boolean = false, action: () -> Unit) =
-                DropdownMenuItem(
-                    { Text(text, style = MaterialTheme.typography.bodyLarge) },
-                    { menu = false; action() },
-                    enabled = enabled,
-                    colors = if (danger) MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error)
-                    else MenuDefaults.itemColors(),
-                )
-            item("New tab") { browser.newTab() }
-            item("Listen from the top", canListen) { onListen(From.TOP) }
-            item("Voice settings", action = onVoice)
-            val known = tab?.let(browser::rememberedSite) != null
-            item(
-                if (known) "What is remembered here" else "Remember this site",
-                enabled = known || tab?.url.orEmpty().startsWith("http"), action = onRemember,
-            )
-            if (browser.remembered.all.isNotEmpty()) item("Remembered sites", action = onRemembered)
-            item("Theme", action = onTheme)
-            item("Gestures", action = onGestures)
-            item(if (appLock) "Turn off app lock" else "Turn on app lock", action = onAppLock)
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            item("Clear everything", danger = true) { onClear() }
-        }
-    }
+    menu()
 }
 
 /** Shows which site this is; tapped, it becomes a field with the whole address. */
@@ -422,7 +453,7 @@ private fun AddressBar(
                 }
             }
             Text(
-                host.ifEmpty { "Search or enter address" },
+                host.ifEmpty { tab?.document?.title ?: "Search or enter address" },
                 maxLines = 1,
                 // The end of a host name tells whose site it is.
                 overflow = TextOverflow.StartEllipsis,
@@ -430,7 +461,7 @@ private fun AddressBar(
                 color = if (host.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
             )
         }
-        if (tab != null && tab.url.isNotBlank()) {
+        if (tab != null && tab.url.isNotBlank() && tab.document == null) {
             if (tab.loading) {
                 IconButton(onClick = { tab.session.stop() }) {
                     Icon(Icons.Default.Close, "Stop loading", Modifier.size(20.dp), colors.onSurfaceVariant)
@@ -444,7 +475,17 @@ private fun AddressBar(
     }
 }
 
+/** Tells the keyboard not to learn from what is typed in [content]. */
 @OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun PrivateTyping(content: @Composable () -> Unit) = InterceptPlatformTextInput({ request, next ->
+    next.startInputMethod(PlatformTextInputMethodRequest { info ->
+        request.createInputConnection(info).also {
+            info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+    })
+}, content)
+
 @Composable
 private fun RowScope.AddressField(url: String, onLeave: () -> Unit, onGo: (String) -> Unit) {
     var typed by remember { mutableStateOf(TextFieldValue(url, TextRange(0, url.length))) }
@@ -452,14 +493,7 @@ private fun RowScope.AddressField(url: String, onLeave: () -> Unit, onGo: (Strin
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    // Tells the keyboard not to learn from what is typed here.
-    InterceptPlatformTextInput({ request, next ->
-        next.startInputMethod(PlatformTextInputMethodRequest { info ->
-            request.createInputConnection(info).also {
-                info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            }
-        })
-    }) {
+    PrivateTyping {
         BasicTextField(
             value = typed,
             onValueChange = { typed = it },

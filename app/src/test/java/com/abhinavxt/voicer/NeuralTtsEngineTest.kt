@@ -7,6 +7,7 @@ import com.abhinavxt.voicer.tts.NeuralTtsEngine
 import com.abhinavxt.voicer.tts.NeuralVoice
 import com.abhinavxt.voicer.tts.Synthesizer
 import com.abhinavxt.voicer.tts.TtsEngine
+import com.abhinavxt.voicer.tts.Utterance
 import com.abhinavxt.voicer.tts.VoiceInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,8 +41,10 @@ class NeuralTtsEngineTest {
     }
 
     private fun TestScope.engine() = NeuralTtsEngine(
-        { installed }, synthesizer, backgroundScope, { _, _ -> playback.await() }, StandardTestDispatcher(testScheduler),
+        { installed }, synthesizer, backgroundScope, { _, _, _ -> playback.await() }, StandardTestDispatcher(testScheduler),
     ).apply { assertTrue(setVoice(installed.first().id)) }
+
+    private fun coming(vararg texts: String) = texts.map { Utterance(it, installed.first().id) }
 
     private fun listener(name: String) = object : TtsEngine.Listener {
         override fun onStart() { events += "$name started" }
@@ -54,7 +57,7 @@ class NeuralTtsEngineTest {
     fun makesTheNextSentencesWhileOneIsHeard() = runTest {
         val engine = engine()
         engine.speak("one", 1f, 1f, listener("one"))
-        engine.upcoming(listOf("two", "three"), 1f)
+        engine.upcoming(coming("two", "three"), 1f)
         runCurrent()
         assertEquals(listOf("one", "two", "three"), made)
         assertEquals(listOf("one started"), events)
@@ -70,10 +73,10 @@ class NeuralTtsEngineTest {
     fun skippingAwayDropsWhatIsNoLongerNeeded() = runTest {
         val engine = engine()
         engine.speak("one", 1f, 1f, listener("one"))
-        engine.upcoming(listOf("two", "three"), 1f)
+        engine.upcoming(coming("two", "three"), 1f)
         engine.stop()
         engine.speak("nine", 1f, 1f, listener("nine"))
-        engine.upcoming(listOf("ten"), 1f)
+        engine.upcoming(coming("ten"), 1f)
         runCurrent()
         assertEquals(listOf("nine", "ten"), made)
         assertEquals(listOf("nine started"), events)

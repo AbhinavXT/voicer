@@ -16,6 +16,9 @@ data class VoiceInfo(
     val source: VoiceSource = VoiceSource.PHONE,
 )
 
+/** Something to say, and the id of the voice to say it with. */
+data class Utterance(val text: String, val voice: String)
+
 /**
  * A speech synthesiser. [SpeechPlayer] owns the queue and asks for one sentence at a time.
  *
@@ -35,7 +38,10 @@ interface TtsEngine {
     fun speak(text: String, speed: Float, pitch: Float, listener: Listener)
 
     /** The sentences that follow the one just given to [speak], for engines that need time to make speech. */
-    fun upcoming(texts: List<String>, speed: Float) = Unit
+    fun upcoming(next: List<Utterance>, speed: Float) = Unit
+
+    /** From 0 to 1. Engines that cannot change it in mid-sentence do so from the next one. */
+    fun setVolume(volume: Float) = Unit
 
     fun stop()
 

@@ -8,19 +8,48 @@ An Android browser that is private by default and reads web pages aloud.
 - **Remembers only what you ask it to.** "Remember this site" in the menu keeps that site's sign-in, its local
   storage, and the pages opened there and how far they were read, or only those of the three you tick. They are
   saved encrypted, with a key that Android's keystore never hands out, and are left out of backups. "Forget site" or
-  "Clear everything" deletes them. The start page does not show them; the menu's "Remembered sites" does.
-- **App lock.** Turned on in the menu, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
+  "Clear everything" deletes them. The start page does not show them; "Remembered sites" under Settings in the menu does.
+- **App lock.** Turned on under Settings, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
 - **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
-  Draw your own and choose what they do under "Gestures" in the menu.
+  Draw your own and choose what they do under Settings, "Gestures".
 - **Themes.** The same as NovelForge's: light, dark or the phone's choice with an accent colour, twelve ready-made
   palettes such as Paper, Nord and AMOLED, or your own colours. Sites with a dark look follow it.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
+- **Goes on by itself.** At the end of a page it opens and reads the next page or chapter, but only through a plain
+  "Next" link to the same site. Turn it off under Settings, "Browsing".
+- **Listening queue.** "Listen later", in the menu or by holding down a link, lines up pages and files. Nothing is fetched
+  before its turn, and the list is only in memory. It comes before the next page.
+- **Finds the place.** Tap the player for the place in the text, and to skip by paragraph or heading. The sleep timer
+  fades out, or stops at the end of the page.
+- **Files and shared text.** Reads PDF, EPUB, HTML and text files, from "Open a file" or shared from other apps. They are
+  read into memory and never copied.
+- **Text only.** Shows a page without everything around it, in any size. Tap a sentence to go on from there.
+- **Says words your way.** Teach it names and abbreviations, or have words skipped. Kept encrypted, as names can tell what
+  someone reads.
+- **A voice for dialogue.** In stories, another voice can read what is in quotation marks.
+- **Saves audio.** Makes an M4A file of a page, on the phone, with a downloaded voice.
+- **Translates on the phone.** The page's text stays there. Language data comes from Mozilla, who can see which languages,
+  and it stays on the phone.
+- **Blocks ads** and trackers by a list of hosts inside the app, which is never updated behind your back. It can be turned
+  off for a site until Voicer is closed. Empty places where ads were may remain.
+- **Browser basics.** Find in page, desktop site, links shared without tracking codes, a choice of search engine or your
+  own, uploads, and downloads that are saved only where you say.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
 - **Google's voices**, and those of the phone's own speech engine if that is another, listed apart from the others.
 - **Neural voices.** Kokoro, Kitten and Piper voices in 24 languages, each kind in its own list. They are downloaded
   under Voice settings and run on the phone. They mark the sentence being read, but not each word.
 - **Offline voices by default.** Online voices send the page's text to their provider, so they are opt-in.
+
+## What can leave the private session
+
+Everything else is gone when the tabs close. These stay, or leave the phone, and only because you ask:
+
+- Remembered sites, taught words and settings, on the phone. The first two are encrypted.
+- Files you save, which other apps may be able to open. Downloaded voices and language data.
+- Files you pick for a page to upload are first copied to a folder only Voicer can open. The copies are deleted when the
+  last tab closes, or when Voicer next starts if Android ended it.
+- What sites, the search engine and, if allowed, online voices are sent.
 
 ## Build
 
@@ -42,7 +71,10 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 |---|---|
 | Finding, marking and following text in the page | `app/src/main/assets/reader` (a bundled WebExtension) |
 | Gestures: strokes and what they do | `gesture/` |
-| Tabs, private sessions, link to the page script | `browser/` |
+| Tabs, private sessions, link to the page script, queue, downloads | `browser/` |
+| Text from files | `document/` |
+| Links, text and files from other apps | `OpenActivity.kt` |
+| Blocked hosts | `assets/reader/hosts.txt`, used by `block.js` |
 | Sentence queue, engines, media controls | `tts/` |
 | Neural voices: list, downloads, synthesis | `tts/NeuralCatalog.kt`, `VoiceStore.kt`, `SherpaSynthesizer.kt` |
 | Keeping Gecko off the disk | `browser/MemoryOnly.kt` |
@@ -54,6 +86,10 @@ engine only has to implement `TtsEngine`.
 
 Neural voices run on [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) and come from its GitHub releases. Each
 has its own licence, in its archive or on its model page. To add one, list it in `NeuralCatalog`.
+
+The blocked hosts are from [AdAway](https://adaway.org) (CC BY 3.0) and [Steven Black](https://github.com/StevenBlack/hosts)
+(MIT). E-books and PDFs are read with [jsoup](https://jsoup.org) (MIT) and
+[PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) (Apache 2.0).
 
 The app's font is [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next), under the SIL
 Open Font License in `app/src/main/assets/licenses`.

@@ -7,11 +7,14 @@ import com.abhinavxt.voicer.tts.Sentence
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.TtsEngine
+import com.abhinavxt.voicer.tts.Utterance
 import com.abhinavxt.voicer.tts.VoiceInfo
 import com.abhinavxt.voicer.tts.VoiceSettings
+import com.abhinavxt.voicer.tts.Word
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,6 +26,7 @@ class SpeechPlayerTest {
 
     private class FakeEngine : TtsEngine {
         val spoken = mutableListOf<String>()
+        val said = mutableListOf<Pair<String?, String>>()
         var listener: TtsEngine.Listener? = null
         var all = listOf(
             VoiceInfo("en1", "en1", Locale.UK, false),
@@ -40,12 +44,15 @@ class SpeechPlayerTest {
         }
         override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) {
             spoken += text
+            said += voice to text
             this.listener = listener
         }
         var next = emptyList<String>()
-        override fun upcoming(texts: List<String>, speed: Float) {
-            next = texts
+        override fun upcoming(next: List<Utterance>, speed: Float) {
+            this.next = next.map { it.text }
         }
+        val volumes = mutableListOf<Float>()
+        override fun setVolume(volume: Float) { volumes += volume }
         override fun stop() {
             listener = null
         }
@@ -60,6 +67,9 @@ class SpeechPlayerTest {
         val voices = mutableMapOf<String, String>()
         override fun voiceFor(language: String) = voices[language]
         override fun setVoiceFor(language: String, voice: String) { voices[language] = voice }
+        var dialogue: String? = null
+        override fun dialogueVoiceFor(language: String) = dialogue
+        override fun setDialogueVoiceFor(language: String, voice: String?) { dialogue = voice }
     }
 
     private class FakePage : PageLink {
@@ -77,8 +87,9 @@ class SpeechPlayerTest {
     private val settings = FakeSettings()
     private val page = FakePage()
     private val problems = mutableListOf<String>()
+    private var words = emptyList<Word>()
 
-    private fun TestScope.player() = SpeechPlayer(engine, settings, backgroundScope) { problems += it }
+    private fun TestScope.player() = SpeechPlayer(engine, settings, backgroundScope, { words }) { problems += it }
 
     private fun text(vararg blocks: String, lang: String = "en", block: Int = 0, offset: Int = 0) =
         PageText("Title", lang, blocks.mapIndexed(::Block), block, offset)
@@ -191,5 +202,119 @@ class SpeechPlayerTest {
         player.play(player.begin(), text("***"), page)
         assertEquals(SpeechStatus.IDLE, player.state.value.status)
         assertEquals(1, problems.size)
+    }
+
+    @Test
+    fun goesOnToWhatComesAfterThePageUnlessToldToStopThere() = runTest {
+        val player = player()
+        var asked = 0
+        player.afterwards = { asked++; player.play(player.begin(), text("Next page."), FakePage()); true }
+        player.play(player.begin(), text("One."), page)
+        engine.finish()
+        assertEquals(listOf("One.", "Next page."), engine.spoken)
+        player.setSleepAtEnd()
+        engine.finish()
+        assertEquals(1, asked)
+        assertEquals(SpeechStatus.IDLE, player.state.value.status)
+    }
+
+    @Test
+    fun aPausedPageDoesNotGoOnWhenThereIsNoMore() = runTest {
+        val player = player()
+        var asked = 0
+        player.afterwards = { asked++; false }
+        lateinit var later: (List<Block>) -> Unit
+        val slow = object : PageLink {
+            override fun highlight(sentence: Sentence, wordStart: Int, wordEnd: Int, scroll: Boolean) = Unit
+            override fun clearHighlight() = Unit
+            override fun more(answer: (List<Block>) -> Unit) { later = answer }
+        }
+        player.play(player.begin(), text("One."), slow)
+        engine.finish()
+        player.pause()
+        later(emptyList())
+        assertEquals(SpeechStatus.PAUSED, player.state.value.status)
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun wordsAreSaidAsTaughtAndStillMarkedInPlace() = runTest {
+        words = listOf(Word("Siobhan", "Shi vawn"), Word("Ugh", ""))
+        val player = player()
+        player.play(player.begin(), text("Then Siobhan left. Ugh. Good."), page)
+        assertEquals("Then Shi vawn left.", engine.spoken.last())
+        engine.listener!!.onWord(9, 13)
+        assertEquals("a part of the replacement marks the whole word", listOf(0, 0, 18, 5, 12), page.marks.last())
+        engine.listener!!.onWord(14, 18)
+        assertEquals(listOf(0, 0, 18, 13, 17), page.marks.last())
+        engine.finish()
+        runCurrent()
+        assertEquals("a sentence of skipped words is passed over", "Good.", engine.spoken.last())
+    }
+
+    @Test
+    fun dialogueHasItsOwnVoice() = runTest {
+        settings.dialogue = "en2"
+        val player = player()
+        player.play(player.begin(), text("“Good morning,” she said. The “thing” was gone."), page)
+        repeat(2) { engine.finish() }
+        assertEquals(
+            listOf("en2" to "“Good morning,”", "en1" to "she said.", "en1" to "The “thing” was gone."), engine.said,
+        )
+        player.setDialogueVoice(null)
+        assertEquals("en1" to "The “thing” was gone.", engine.said.last())
+        player.skipParagraph(-1)
+        assertEquals("en1" to "“Good morning,” she said.", engine.said.last())
+    }
+
+    @Test
+    fun anOnlineVoiceStopsBeingUsedAsSoonAsItIsNotAllowed() = runTest {
+        engine.all = listOf(VoiceInfo("net", "net", Locale.UK, true), VoiceInfo("en1", "en1", Locale.UK, false))
+        settings.allowOnline = true
+        settings.voices["en"] = "net"
+        settings.dialogue = "net"
+        val player = player()
+        player.play(player.begin(), text("“Hello.” She left. “Bye.”"), page)
+        assertEquals("net", engine.said.last().first)
+        player.setAllowOnline(false)
+        engine.said.clear()
+        player.skip(1)
+        assertEquals(SpeechStatus.PLAYING, player.state.value.status)
+        assertEquals(setOf<String?>("en1"), engine.said.map { it.first }.toSet())
+        assertEquals(null, player.script(text("One."), { it.online }))
+    }
+
+    @Test
+    fun skipsByParagraphAndHeading() = runTest {
+        val player = player()
+        val blocks = listOf(
+            Block(0, "Title", heading = true), Block(1, "One. Two."), Block(2, "Three."),
+            Block(3, "Part", heading = true), Block(4, "Four."),
+        )
+        player.play(player.begin(), PageText("T", "en", blocks), page)
+        player.skipParagraph(1)
+        player.skip(1)
+        assertEquals("Two.", engine.spoken.last())
+        player.skipParagraph(-1)
+        assertEquals("One.", engine.spoken.last())
+        player.skipHeading(1)
+        assertEquals("Part", engine.spoken.last())
+        player.skipHeading(1)
+        assertEquals("nothing after the last heading", "Part", engine.spoken.last())
+        player.goTo(2, 3)
+        assertEquals("Three.", engine.spoken.last())
+        assertTrue(player.state.value.hasHeadings)
+    }
+
+    @Test
+    fun theVoiceFadesBeforeTheTimerEnds() = runTest {
+        val player = player()
+        player.play(player.begin(), text("One."), page)
+        player.setSleepTimer(15)
+        advanceTimeBy(15 * 60_000L - 10_000)
+        assertTrue(engine.volumes.last() in 0.2f..0.5f)
+        advanceTimeBy(10_001)
+        assertEquals(1f, engine.volumes.last())
+        assertEquals(SpeechStatus.PAUSED, player.state.value.status)
     }
 }

@@ -12,6 +12,10 @@ interface VoiceSettings {
     /** The voice picked for a language, by its code ("en"). */
     fun voiceFor(language: String): String?
     fun setVoiceFor(language: String, voice: String)
+
+    /** The voice for what people in a story say; null to read it like the rest. */
+    fun dialogueVoiceFor(language: String): String?
+    fun setDialogueVoiceFor(language: String, voice: String?)
 }
 
 class StoredVoiceSettings(private val prefs: SharedPreferences) : VoiceSettings {
@@ -31,4 +35,8 @@ class StoredVoiceSettings(private val prefs: SharedPreferences) : VoiceSettings 
     override fun voiceFor(language: String): String? = prefs.getString("voice_$language", null)
     override fun setVoiceFor(language: String, voice: String) =
         prefs.edit().putString("voice_$language", voice).apply()
+
+    override fun dialogueVoiceFor(language: String): String? = prefs.getString("dialogue_$language", null)
+    override fun setDialogueVoiceFor(language: String, voice: String?) =
+        prefs.edit().putString("dialogue_$language", voice).apply()
 }

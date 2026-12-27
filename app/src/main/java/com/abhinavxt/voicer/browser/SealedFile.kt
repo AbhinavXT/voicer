@@ -42,15 +42,16 @@ class SealedFile(private val file: File, private val key: () -> SecretKey) {
         private const val AES_GCM = "AES/GCM/NoPadding"
         private const val IV_BYTES = 12
         private const val TAG_BITS = 128
-        private const val ALIAS = "remembered-sites"
+        const val SITES = "remembered-sites"
+        const val WORDS = "pronunciation"
 
         /** Made on first use. Android's keystore does the work with it and never hands it out, even to this app. */
-        fun phoneKey(): SecretKey {
+        fun phoneKey(alias: String): SecretKey {
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+            (store.getKey(alias, null) as? SecretKey)?.let { return it }
             return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
                 init(
-                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                         .setKeySize(256)
@@ -61,8 +62,8 @@ class SealedFile(private val file: File, private val key: () -> SecretKey) {
         }
 
         /** Without its key, no copy of the file that may be left somewhere can ever be read. */
-        fun destroyPhoneKey() {
-            runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) }
+        fun destroyPhoneKey(alias: String) {
+            runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias) }
         }
     }
 }

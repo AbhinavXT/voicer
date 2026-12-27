@@ -64,6 +64,9 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(variantOf(libs.sherpa.onnx) { artifactType("aar") })
     implementation(libs.commons.compress)
+    // The text of e-books and PDFs.
+    implementation(libs.jsoup)
+    implementation(libs.pdfbox)
 
     testImplementation(libs.junit)
     // Android's own copy is only a stub in unit tests.

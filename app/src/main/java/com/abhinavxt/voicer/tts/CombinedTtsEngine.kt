@@ -35,7 +35,15 @@ class CombinedTtsEngine(private val neural: TtsEngine, private val installed: Li
     override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) =
         current.speak(text, speed, pitch, listener)
 
-    override fun upcoming(texts: List<String>, speed: Float) = current.upcoming(texts, speed)
+    /** Only neural voices need the time. One may take turns with a voice of another engine. */
+    override fun upcoming(next: List<Utterance>, speed: Float) =
+        neural.upcoming(next.filter { it.voice.startsWith(NeuralVoice.PREFIX) }, speed)
 
-    override fun stop() = current.stop()
+    override fun setVolume(volume: Float) = (installed + neural).forEach { it.setVolume(volume) }
+
+    override fun stop() {
+        current.stop()
+        // What it has made ahead, for a voice that takes turns with another engine's.
+        if (current !== neural) neural.stop()
+    }
 }

@@ -245,5 +245,7 @@ const VoicerExtract = (() => {
     return -1;
   }
 
-  return { readable, collect, rangeOf, offsetAfter };
+  const isHeading = (block) => HEADING.test(block.owner.tagName);
+
+  return { readable, collect, rangeOf, offsetAfter, isHeading };
 })();

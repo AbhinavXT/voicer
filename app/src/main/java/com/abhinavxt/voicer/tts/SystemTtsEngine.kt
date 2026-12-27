@@ -3,6 +3,7 @@ package com.abhinavxt.voicer.tts
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -23,6 +24,7 @@ class SystemTtsEngine(private val context: Context, private val source: VoiceSou
 
     private var utterance = 0L
     private var listener: TtsEngine.Listener? = null
+    private var volume = 1f
 
     override fun prepare(onReady: (error: String?) -> Unit) {
         if (ready) return onReady(null)
@@ -109,13 +111,18 @@ class SystemTtsEngine(private val context: Context, private val source: VoiceSou
         val id = ++utterance
         engine.setSpeechRate(speed)
         engine.setPitch(pitch)
-        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id.toString()) != TextToSpeech.SUCCESS) {
+        val how = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, how, id.toString()) != TextToSpeech.SUCCESS) {
             // The engine may have died; a new one is started by the next prepare().
             engine.shutdown()
             tts = null
             ready = false
             main.post { deliver(id.toString()) { it.onError("The text-to-speech engine stopped") } }
         }
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
     }
 
     override fun stop() {

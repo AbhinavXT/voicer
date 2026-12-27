@@ -12,14 +12,19 @@ import org.mozilla.geckoview.WebExtension
  * One document's page script (assets/reader). Outlives the document, and can come back to life when the
  * document is restored by the Back button.
  */
-class PageConnection(val docId: String, var port: WebExtension.Port?) : PageLink {
+class PageConnection(val docId: String, var port: WebExtension.Port?, private val url: String = "") : PageLink {
     enum class From(val id: String) { TOP("top"), SCREEN("screen"), SELECTION("selection") }
+
+    /** Where the page's link to the next page or chapter leads, as of when its text was last asked for. */
+    var next: String? = null
+        private set
 
     private var lastRequest = 0
     private val waiting = mutableMapOf<Int, (JSONObject?) -> Unit>()
 
     /** Answers null if the page goes away first. */
     fun extract(from: From, answer: (PageText?) -> Unit) = ask("extract", { put("from", from.id) }) { reply ->
+        if (reply != null) next = nextFrom(reply)
         answer(reply?.let {
             PageText(
                 title = it.optString("title"),
@@ -32,7 +37,16 @@ class PageConnection(val docId: String, var port: WebExtension.Port?) : PageLink
     }
 
     override fun more(answer: (List<Block>) -> Unit) =
-        ask("more") { reply -> answer(reply?.let { blocks(it.getJSONArray("blocks")) }.orEmpty()) }
+        ask("more") { reply ->
+            if (reply != null) next = nextFrom(reply)
+            answer(reply?.let { blocks(it.getJSONArray("blocks")) }.orEmpty())
+        }
+
+    /** A page may name any address as the next; only one on the same site is ever opened unasked. */
+    private fun nextFrom(reply: JSONObject): String? = reply.optString("next").takeIf { Address.sameSite(it, url) }
+
+    /** Its language, as detected by the browser on the phone. Leaves what is being read alone. */
+    fun language(answer: (String) -> Unit) = ask("language") { answer(it?.optString("lang").orEmpty()) }
 
     override fun highlight(sentence: Sentence, wordStart: Int, wordEnd: Int, scroll: Boolean) = send("highlight") {
         put("block", sentence.block)
@@ -74,6 +88,6 @@ class PageConnection(val docId: String, var port: WebExtension.Port?) : PageLink
 
     private fun blocks(array: JSONArray) = List(array.length()) {
         val block = array.getJSONObject(it)
-        Block(block.getInt("id"), block.getString("text"))
+        Block(block.getInt("id"), block.getString("text"), block.optBoolean("heading"))
     }
 }

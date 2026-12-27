@@ -38,8 +38,14 @@ data class SpeechState(
     val language: Locale? = null,
     val voice: VoiceInfo? = null,
     val sleepMinutes: Int = 0,
+    /** Stop where this page ends, whatever is waiting to be read after it. */
+    val sleepAtEnd: Boolean = false,
+    /** An estimate for the rest of the page, at the speed it is read now. */
+    val secondsLeft: Int = 0,
+    val hasHeadings: Boolean = false,
 ) {
     val active get() = status != SpeechStatus.IDLE
+    val ready get() = status == SpeechStatus.PLAYING || status == SpeechStatus.PAUSED
 }
 
 /**
@@ -50,15 +56,29 @@ class SpeechPlayer(
     private val engine: TtsEngine,
     val settings: VoiceSettings,
     private val scope: CoroutineScope,
+    /** How to say certain words. */
+    private val words: () -> List<Word> = ::emptyList,
     private val onProblem: (String) -> Unit,
 ) {
     private val _state = MutableStateFlow(SpeechState())
     val state: StateFlow<SpeechState> = _state.asStateFlow()
 
+    private var blocks: List<Block> = emptyList()
     private var sentences: List<Sentence> = emptyList()
+    /** How many characters are left from each sentence on. */
+    private var left = IntArray(0)
     private var index = 0
     private var link: PageLink? = null
+    private var dialogueVoice: VoiceInfo? = null
+    private var pronunciation = Pronunciation(emptyList())
+    /** Characters said in a second at normal speed; it is learnt from the voice in use. */
+    private var pace = PACE
+
+    /** Asked when a page has been read to its end. True if it has something more to read, and has called [begin]. */
+    var afterwards: () -> Boolean = { false }
     private var sleepTimer: Job? = null
+    /** Goes on after a sentence of which nothing is said. */
+    private var silent: Job? = null
 
     /** Bumped whenever playback is replaced or stopped, so answers meant for the old one are dropped. */
     private var session = 0
@@ -66,32 +86,74 @@ class SpeechPlayer(
     /** Marks a new page as loading, replacing whatever is read now. The token is for [play] or [cancel]. */
     fun begin(): Int {
         endPlayback()
-        _state.value = SpeechState(status = SpeechStatus.LOADING, sleepMinutes = _state.value.sleepMinutes)
+        _state.value = SpeechState(
+            status = SpeechStatus.LOADING, sleepMinutes = _state.value.sleepMinutes, sleepAtEnd = _state.value.sleepAtEnd,
+        )
         return session
     }
 
     fun play(token: Int, page: PageText, link: PageLink) {
         if (token != session) return
-        val language = page.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag)
-            ?.takeIf { it.language.isNotEmpty() } ?: Locale.getDefault()
-        val all = Sentences.split(page.blocks, language)
-        if (all.isEmpty()) return fail("There is no text to read on this page")
+        val language = languageOf(page)
+        blocks = page.blocks
+        dialogueVoice = null
+        split(language, page.startBlock, page.startOffset)
+        if (sentences.isEmpty()) return fail("There is no text to read on this page")
 
-        sentences = all
         this.link = link
-        val order = page.blocks.withIndex().associate { it.value.id to it.index }
-        val startAt = order[page.startBlock] ?: 0
-        index = all.indexOfFirst {
-            val at = order.getValue(it.block)
-            at > startAt || (at == startAt && it.end > page.startOffset)
-        }.coerceAtLeast(0)
-        _state.value = _state.value.copy(title = page.title, language = language, position = index, total = all.size)
+        pace = if (language.language in DENSE) DENSE_PACE else PACE
+        _state.value = placed().copy(
+            title = page.title, language = language, hasHeadings = page.blocks.any { it.heading },
+        )
 
         engine.prepare { error ->
             if (token != session) return@prepare
             if (error != null) return@prepare fail(error)
+            // Only now does the engine know its voices.
+            chooseDialogueVoice(language)
+            if (dialogueVoice != null) split(language, page.startBlock, page.startOffset)
             if (chooseVoice(language)) speak()
         }
+    }
+
+    private fun languageOf(page: PageText): Locale =
+        page.language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag)?.takeIf { it.language.isNotEmpty() }
+            ?: Locale.getDefault()
+
+    /** Makes the sentences anew, and finds the one at or after a place in the text. */
+    private fun split(language: Locale, block: Int, offset: Int) {
+        sentences = Sentences.split(blocks, language, dialogueVoice != null)
+        measure()
+        val order = blocks.withIndex().associate { it.value.id to it.index }
+        val startAt = order[block] ?: 0
+        index = sentences.indexOfFirst {
+            val at = order.getValue(it.block)
+            at > startAt || (at == startAt && it.end > offset)
+        }.coerceAtLeast(0)
+    }
+
+    private fun measure() {
+        left = IntArray(sentences.size + 1)
+        for (i in sentences.indices.reversed()) left[i] = left[i + 1] + sentences[i].spoken.length
+    }
+
+    /** The state, with the place the reading is at now. */
+    private fun placed(): SpeechState = _state.value.copy(
+        position = index, total = sentences.size,
+        secondsLeft = ((left.getOrNull(index) ?: 0) / (pace * settings.speed)).toInt(),
+    )
+
+    /** The text being read, for showing it elsewhere; null if there is none. */
+    fun current(): PageText? = sentences.getOrNull(index)?.let {
+        PageText(_state.value.title, _state.value.language?.toLanguageTag().orEmpty(), blocks, it.block, it.start)
+    }
+
+    /** Another view of the same text takes over from the one that was marked until now. */
+    fun follow(link: PageLink) {
+        if (sentences.isEmpty()) return
+        this.link?.clearHighlight()
+        this.link = link
+        link.highlight(sentences[index], 0, 0, scroll = true)
     }
 
     /** The page asked for with [begin] could not be read. */
@@ -117,23 +179,55 @@ class SpeechPlayer(
         return true
     }
 
+    /** One that is gone, or that works online while that is not allowed, is not used. */
+    private fun chooseDialogueVoice(language: Locale) {
+        val picked = settings.dialogueVoiceFor(language.language)
+        dialogueVoice = picked?.let { id -> engine.voices(language, settings.allowOnline).firstOrNull { it.id == id } }
+    }
+
+    private fun voiceFor(sentence: Sentence): VoiceInfo? = dialogueVoice?.takeIf { sentence.dialogue } ?: _state.value.voice
+
+    private fun say(text: String): Said {
+        val words = words()
+        if (words != pronunciation.words) pronunciation = Pronunciation(words)
+        return pronunciation.apply(text)
+    }
+
     private fun speak() {
         val sentence = sentences[index]
         val now = session
-        _state.value = _state.value.copy(status = SpeechStatus.PLAYING, position = index, total = sentences.size)
+        _state.value = placed().copy(status = SpeechStatus.PLAYING)
         link?.highlight(sentence, 0, 0, scroll = true)
-        engine.speak(sentence.spoken, settings.speed, settings.pitch, object : TtsEngine.Listener {
-            override fun onStart() = Unit
+        val said = say(sentence.spoken)
+        if (said.text.none(Char::isLetterOrDigit)) {
+            // All of it is passed over. Not at once: a page of such sentences would call this ever deeper.
+            engine.stop()
+            silent = scope.launch { if (now == session) next() }
+            return
+        }
+        if (dialogueVoice != null) {
+            val voice = voiceFor(sentence)
+            if (voice == null || !engine.setVoice(voice.id)) _state.value.voice?.let { engine.setVoice(it.id) }
+        }
+        engine.speak(said.text, settings.speed, settings.pitch, object : TtsEngine.Listener {
+            private var began = 0L
+
+            override fun onStart() {
+                began = System.nanoTime()
+            }
 
             override fun onWord(start: Int, end: Int) {
                 if (now != session || !settings.highlightWords) return
-                val from = (sentence.start + start).coerceIn(sentence.start, sentence.end)
-                val to = (sentence.start + end).coerceIn(from, sentence.end)
+                val word = said.range(start, end)
+                val from = (sentence.start + word.first).coerceIn(sentence.start, sentence.end)
+                val to = (sentence.start + word.last + 1).coerceIn(from, sentence.end)
                 link?.highlight(sentence, from, to, scroll = false)
             }
 
             override fun onDone() {
-                if (now == session) next()
+                if (now != session) return
+                learnPace(said.text.length, began)
+                next()
             }
 
             override fun onError(message: String) {
@@ -144,7 +238,17 @@ class SpeechPlayer(
             }
         })
         if (now != session || _state.value.status != SpeechStatus.PLAYING) return
-        engine.upcoming(sentences.drop(index + 1).take(LOOK_AHEAD).map { it.spoken }, settings.speed)
+        val coming = sentences.drop(index + 1).take(LOOK_AHEAD).mapNotNull { next ->
+            val text = say(next.spoken).text.takeIf { it.any(Char::isLetterOrDigit) }
+            voiceFor(next)?.let { voice -> text?.let { Utterance(it, voice.id) } }
+        }
+        engine.upcoming(coming, settings.speed)
+    }
+
+    private fun learnPace(length: Int, began: Long) {
+        val seconds = (System.nanoTime() - began) / 1e9f
+        if (began == 0L || length < 20 || seconds < 0.5f) return
+        pace = 0.85f * pace + 0.15f * (length / seconds / settings.speed).coerceIn(2f, 40f)
     }
 
     private fun next() {
@@ -155,24 +259,32 @@ class SpeechPlayer(
         }
         val now = session
         val language = _state.value.language ?: Locale.getDefault()
-        val page = link ?: return stop()
-        page.more { blocks ->
+        val page = link ?: return finish()
+        page.more { more ->
             if (now != session) return@more
-            val added = Sentences.split(blocks, language)
-            if (added.isEmpty()) return@more stop()
+            val added = Sentences.split(more, language, dialogueVoice != null)
+            // The listener may have skipped back, or paused, while the page was asked.
             val waiting = index == sentences.lastIndex
+            if (added.isEmpty()) {
+                if (waiting && _state.value.status == SpeechStatus.PLAYING) finish()
+                return@more
+            }
+            blocks = blocks + more
             sentences = sentences + added
-            // The listener may have skipped back while the page was asked.
+            measure()
             if (!waiting) return@more
             index++
-            if (_state.value.status == SpeechStatus.PLAYING) speak()
-            else _state.value = _state.value.copy(position = index, total = sentences.size)
+            if (_state.value.status == SpeechStatus.PLAYING) speak() else _state.value = placed()
         }
+    }
+
+    private fun finish() {
+        if (_state.value.sleepAtEnd || !afterwards()) stop()
     }
 
     fun pause() {
         if (_state.value.status != SpeechStatus.PLAYING) return
-        engine.stop()
+        silence()
         _state.value = _state.value.copy(status = SpeechStatus.PAUSED)
     }
 
@@ -194,33 +306,62 @@ class SpeechPlayer(
     fun toggle() = if (_state.value.status == SpeechStatus.PLAYING) pause() else resume()
 
     fun skip(by: Int) {
-        val status = _state.value.status
-        if (status != SpeechStatus.PLAYING && status != SpeechStatus.PAUSED) return
-        val target = (index + by).coerceIn(0, sentences.lastIndex)
-        if (target == index && by > 0) return
-        index = target
-        if (status == SpeechStatus.PLAYING) {
-            engine.stop()
+        val target = (index + by).coerceIn(0, maxOf(0, sentences.lastIndex))
+        if (target != index || by < 0) goTo(target)
+    }
+
+    /** To the next paragraph, or back to the start of this one and then to those before it. */
+    fun skipParagraph(by: Int) = skipTo(by) { true }
+
+    fun skipHeading(by: Int) {
+        val headings = blocks.filter { it.heading }.map { it.id }.toSet()
+        skipTo(by) { it in headings }
+    }
+
+    private fun skipTo(by: Int, wanted: (block: Int) -> Boolean) {
+        val starts = sentences.indices.filter {
+            (it == 0 || sentences[it - 1].block != sentences[it].block) && wanted(sentences[it].block)
+        }
+        val target = if (by > 0) starts.firstOrNull { it > index } else starts.lastOrNull { it < index } ?: 0
+        if (target != null) goTo(target)
+    }
+
+    /** Goes on from another sentence, counted from the start of the page. */
+    fun goTo(sentence: Int) {
+        if (!_state.value.ready || sentence !in sentences.indices) return
+        index = sentence
+        if (_state.value.status == SpeechStatus.PLAYING) {
+            silence()
             speak()
         } else {
-            _state.value = _state.value.copy(position = index)
+            _state.value = placed()
             link?.highlight(sentences[index], 0, 0, scroll = true)
         }
     }
 
+    /** Goes on from a place in the text being read. */
+    fun goTo(block: Int, offset: Int) =
+        goTo(sentences.indexOfFirst { it.block == block && it.end > offset })
+
     fun stop() {
         endPlayback()
-        sleepTimer?.cancel()
-        sleepTimer = null
+        endTimer()
         _state.value = SpeechState()
+    }
+
+    private fun silence() {
+        silent?.cancel()
+        engine.stop()
     }
 
     private fun endPlayback() {
         session++
-        engine.stop()
+        silence()
         link?.clearHighlight()
         link = null
+        blocks = emptyList()
         sentences = emptyList()
+        left = IntArray(0)
         index = 0
     }
 
@@ -245,6 +386,52 @@ class SpeechPlayer(
         repeatSentence()
     }
 
+    /** Null reads what people in a story say like the rest. */
+    fun setDialogueVoice(voice: VoiceInfo?) {
+        val language = _state.value.language ?: Locale.getDefault()
+        settings.setDialogueVoiceFor(language.language, voice?.id)
+        voicesChanged(false)
+    }
+
+    /** No online voice may go on once they are no longer allowed. */
+    fun setAllowOnline(allow: Boolean) {
+        settings.allowOnline = allow
+        val replace = !allow && _state.value.voice?.online == true && _state.value.ready
+        if (replace) {
+            engine.stop()
+            if (!chooseVoice(_state.value.language ?: Locale.getDefault())) return
+        }
+        voicesChanged(replace)
+    }
+
+    private fun voicesChanged(narrator: Boolean) {
+        if (!_state.value.ready) return
+        val language = _state.value.language ?: Locale.getDefault()
+        val before = dialogueVoice
+        chooseDialogueVoice(language)
+        if (before == dialogueVoice && !narrator) return
+        val at = sentences[index]
+        split(language, at.block, at.start)
+        _state.value.voice?.let { engine.setVoice(it.id) }
+        _state.value = placed()
+        repeatSentence()
+    }
+
+    /**
+     * What [page] is said with, for making a file of it: only voices that [usable] approves, and none that is online.
+     * Null if there is no such voice.
+     */
+    fun script(page: PageText, usable: (VoiceInfo) -> Boolean): List<Utterance>? {
+        val language = languageOf(page)
+        val voices = engine.voices(language, false).filter(usable)
+        val voice = voices.firstOrNull { it.id == settings.voiceFor(language.language) } ?: voices.firstOrNull() ?: return null
+        val dialogue = voices.firstOrNull { it.id == settings.dialogueVoiceFor(language.language) }
+        return Sentences.split(page.blocks, language, dialogue != null).mapNotNull { sentence ->
+            val text = say(sentence.spoken).text.takeIf { it.any(Char::isLetterOrDigit) } ?: return@mapNotNull null
+            Utterance(text, (dialogue?.takeIf { sentence.dialogue } ?: voice).id)
+        }
+    }
+
     fun setSpeed(speed: Float) {
         settings.speed = speed
         repeatSentence()
@@ -258,25 +445,49 @@ class SpeechPlayer(
     /** Engines take a new voice or speed only at the start of an utterance. */
     private fun repeatSentence() {
         if (_state.value.status != SpeechStatus.PLAYING) return
-        engine.stop()
+        silence()
         speak()
     }
 
     /** Pauses after [minutes]; 0 turns the timer off. Paused rather than stopped, so the place is kept. */
     fun setSleepTimer(minutes: Int) {
-        sleepTimer?.cancel()
-        sleepTimer = null
-        _state.value = _state.value.copy(sleepMinutes = minutes)
+        endTimer()
+        _state.value = _state.value.copy(sleepMinutes = minutes, sleepAtEnd = false)
         if (minutes == 0) return
         sleepTimer = scope.launch {
-            delay(minutes * 60_000L)
-            pause()
+            delay(minutes * 60_000L - FADE_MS)
+            for (step in FADE_STEPS downTo 1) {
+                engine.setVolume(step.toFloat() / FADE_STEPS)
+                delay(FADE_MS / FADE_STEPS)
+            }
+            // Between two pages there is no place to keep.
+            if (_state.value.status == SpeechStatus.LOADING) stop() else pause()
+            engine.setVolume(1f)
             _state.value = _state.value.copy(sleepMinutes = 0)
         }
+    }
+
+    /** Stops where this page ends, instead of after some minutes. */
+    fun setSleepAtEnd() {
+        endTimer()
+        _state.value = _state.value.copy(sleepMinutes = 0, sleepAtEnd = true)
+    }
+
+    private fun endTimer() {
+        sleepTimer?.cancel()
+        sleepTimer = null
+        engine.setVolume(1f)
     }
 
     private companion object {
         /** Short sentences are read faster than a slow phone makes the next one. */
         const val LOOK_AHEAD = 3
+        /** The voice grows quiet over this long before the timer ends. */
+        const val FADE_MS = 30_000L
+        const val FADE_STEPS = 30
+        const val PACE = 15f
+        /** Languages that say much with few characters. */
+        val DENSE = setOf("zh", "ja", "ko")
+        const val DENSE_PACE = 5f
     }
 }

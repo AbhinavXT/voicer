@@ -4,15 +4,27 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
+import android.webkit.URLUtil
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhinavxt.voicer.document.DocumentReader
+import com.abhinavxt.voicer.document.OpenDocument
+import com.abhinavxt.voicer.document.UnreadableFile
+import com.abhinavxt.voicer.tts.PageLink
+import com.abhinavxt.voicer.tts.PageText
 import com.abhinavxt.voicer.tts.SpeechPlayer
+import com.abhinavxt.voicer.tts.Words
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
@@ -23,9 +35,25 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.TranslationsController
+import org.mozilla.geckoview.TranslationsController.RuntimeTranslation
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import java.io.IOException
+import java.io.InputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** What a page offers to save. [size] is in bytes, if known. */
+class Download(val name: String, val type: String, val size: Long?, val body: InputStream)
+
+class HeldLink(val url: String, val title: String)
+
+/** Waits for Gecko's answer. */
+private suspend fun <T> GeckoResult<T>.await(): T? = suspendCancellableCoroutine { waiting ->
+    accept({ waiting.resume(it) }, { waiting.resumeWithException(it ?: IOException("No answer")) })
+}
 
 /**
  * The tabs and the engine behind them. Every tab is a Gecko private session: cookies, cache and site storage
@@ -33,15 +61,18 @@ import org.mozilla.geckoview.WebResponse
  * encrypted, and put back when tabs are next opened. Main thread only.
  */
 class Browser(
-    context: Context,
+    private val context: Context,
     private val player: SpeechPlayer,
     val remembered: RememberedSites,
+    private val words: Words,
+    val settings: BrowseSettings,
     private val scope: CoroutineScope,
     private val notify: (String) -> Unit,
 ) {
 
     init {
         MemoryOnly.removeLeftovers(context)
+        Uploads.delete(context)
     }
 
     private val runtime = GeckoRuntime.create(
@@ -85,7 +116,33 @@ class Browser(
         }
 
     /** The page being read, to find the way back to it. */
-    private var reading: PageConnection? = null
+    private var reading: PageLink? = null
+    /** What has been read since the listener last chose a page, so that pages leading to each other end at some point. */
+    private val trail = mutableSetOf<String>()
+    private var awaited: Awaited? = null
+    /** The tab that pages from the queue are opened in. */
+    private var queueTab: Tab? = null
+    val queue = ReadingQueue()
+
+    /** A page on its way that is to be read aloud once it is there. */
+    private class Awaited(val tab: Tab, val token: Int, val asReader: Boolean, val patience: Job)
+
+    init {
+        player.afterwards = ::goOn
+    }
+
+    val blocker = Blocker(settings)
+
+    /** A file is being opened. */
+    var opening by mutableStateOf(false)
+        private set
+    /** What a page offers to save, until the user has decided. */
+    var download by mutableStateOf<Download?>(null)
+        private set
+    /** A text to be made into an audio file. Here, as the screen is taken down when the app lock closes. */
+    var recording by mutableStateOf<PageText?>(null)
+    /** A link that was held down. */
+    var heldLink by mutableStateOf<HeldLink?>(null)
 
     private var nextId = 1
     private var reader: WebExtension? = null
@@ -110,6 +167,7 @@ class Browser(
                 { extension ->
                     reader = extension
                     extension!!.setMessageDelegate(keeper, "remember")
+                    extension.setMessageDelegate(blocker, "block")
                     tabs.forEach(::listen)
                     installed.complete(Unit)
                 },
@@ -147,11 +205,16 @@ class Browser(
     // Tabs
 
     fun newTab(url: String? = null): Tab {
+        val tab = openTab()
+        select(tab)
+        if (url != null) load(url, tab)
+        return tab
+    }
+
+    private fun openTab(): Tab {
         val tab = createTab(null)
         tab.session.open(runtime)
         if (tabs.size == 1) beginSession()
-        select(tab)
-        if (url != null) load(url, tab)
         return tab
     }
 
@@ -168,6 +231,13 @@ class Browser(
         session.navigationDelegate = Navigation(tab)
         session.progressDelegate = Progress(tab)
         session.promptDelegate = prompts
+        session.translationsSessionDelegate = object : TranslationsController.SessionTranslation.Delegate {
+            override fun onTranslationStateChange(
+                session: GeckoSession, state: TranslationsController.SessionTranslation.TranslationState?,
+            ) {
+                tab.translated = state?.requestedTranslationPair != null && state.error == null
+            }
+        }
         listen(tab)
         val at = openedBy?.let { tabs.indexOf(it) + 1 }?.takeIf { it > 0 } ?: tabs.size
         tabs.add(at, tab)
@@ -189,6 +259,7 @@ class Browser(
         pending.remove(tab)
         val last = tabs.isEmpty()
         if (last) endSession()
+        if (awaited?.tab === tab) giveUp("The page was closed before it could be read")
         tab.page?.onDisconnect()
         if (tab === current) {
             current = null
@@ -201,6 +272,7 @@ class Browser(
     fun load(url: String, tab: Tab? = current) {
         val target = tab ?: newTab()
         target.url = url
+        target.document = null
         if (ready) target.session.loadUri(url) else pending[target] = url
     }
 
@@ -209,6 +281,7 @@ class Browser(
         val tab = current ?: return false
         when {
             tab.fullScreen -> tab.session.exitFullScreen()
+            hasPageBehind(tab) -> closeReader(tab)
             tab.canGoBack -> tab.session.goBack()
             tab.openedBy in tabs -> close(tab)
             else -> return false
@@ -217,12 +290,21 @@ class Browser(
     }
 
     val canGoBack: Boolean
-        get() = current?.let { it.fullScreen || it.canGoBack || it.openedBy in tabs } == true
+        get() = current?.let { it.fullScreen || hasPageBehind(it) || it.canGoBack || it.openedBy in tabs } == true
 
     /** Ends the private session: speech, tabs, cookies, cache. Only the copy of remembered sites stays. */
     fun closeEverything() {
         player.stop()
         reading = null
+        dropAwaited()
+        trail.clear()
+        queueTab = null
+        queue.clear()
+        discardDownload()
+        heldLink = null
+        recording = null
+        opened++
+        opening = false
         pending.clear()
         current = null
         endSession()
@@ -236,16 +318,22 @@ class Browser(
     }
 
     private fun wipe() {
+        blocker.forget()
+        scope.launch(Dispatchers.IO) { Uploads.delete(context) }
         val done = CompletableDeferred<Unit>().also { clearing = it }
         runtime.storageController.clearData(StorageController.ClearFlags.ALL)
             .accept({ done.complete(Unit) }, { done.complete(Unit) })
     }
 
-    /** As [closeEverything], and forgets the remembered sites too. */
+    /** As [closeEverything], and forgets the remembered sites and the listener's words too. */
     fun clearEverything() {
         closeEverything()
         remembered.clear()
+        words.clear()
     }
+
+    /** Whether [clearEverything] deletes more than closing Voicer would. */
+    val keepsSomething get() = remembered.all.isNotEmpty() || words.all.isNotEmpty()
 
     // Remembered sites
 
@@ -283,17 +371,304 @@ class Browser(
     // Reading aloud
 
     fun listen(from: PageConnection.From) {
-        val page = current?.page ?: return notify("Wait for the page to load")
-        reading = page
+        val tab = current ?: return
+        dropAwaited()
+        trail.clear()
+        trail += withoutPart(tab.url)
+        tab.document?.let { return read(it, from == PageConnection.From.TOP) }
+        if (tab.pdf) return openPdf(tab) { read(it, fromTop = true) }
+        val page = tab.page ?: return notify("Wait for the page to load")
+        read(page, from)
+    }
+
+    private fun read(page: PageConnection, from: PageConnection.From) {
         val token = player.begin()
+        setReading(page)
         page.extract(from) { text ->
             if (text != null) player.play(token, text, page)
             else player.cancel(token, "The page closed before it could be read")
         }
     }
 
+    private fun read(document: OpenDocument, fromTop: Boolean) {
+        val token = player.begin()
+        setReading(document)
+        player.play(token, document.text(fromTop), document)
+    }
+
+    private fun setReading(link: PageLink) {
+        // Android ends the processes of pages out of sight first; this one is needed for what comes next.
+        readingTab?.session?.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+        reading = link
+        readingTab?.session?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+    }
+
     /** The tab still showing the page being read, if any. */
-    val readingTab: Tab? get() = tabs.firstOrNull { it.page != null && it.page === reading }
+    val readingTab: Tab? get() = reading?.let { link -> tabs.firstOrNull { it.page === link || it.document === link } }
+
+    /** Goes on to what comes after the page being read, without waiting for its end. */
+    fun skipToNext() {
+        if (!goOn()) notify("There is nothing after this page")
+    }
+
+    /** At the end of what is read: first what the listener has chosen, then the page that the last one leads to. */
+    private fun goOn(): Boolean {
+        queue.next()?.let {
+            play(it)
+            return true
+        }
+        if (!settings.goOn) return false
+        val document = reading as? OpenDocument
+        val page = (document?.source ?: reading) as? PageConnection ?: return false
+        val next = page.next?.takeIf { withoutPart(it) !in trail } ?: return false
+        readWhenThere(next, readingTab, asReader = document != null)
+        return true
+    }
+
+    /** Reads something from the queue at once. */
+    fun play(item: Queued) {
+        queue.remove(item)
+        dropAwaited()
+        trail.clear()
+        val watching = watching()
+        if (item.document != null) {
+            val tab = tabs.firstOrNull { it.document === item.document } ?: openTab().also { show(item.document, it) }
+            if (watching) select(tab)
+            return read(item.document, fromTop = true)
+        }
+        val url = item.url ?: return
+        val open = tabs.firstOrNull { it.url == url && it.page != null && it.document == null }
+        val page = open?.page
+        if (page != null) {
+            if (watching) select(open)
+            trail += withoutPart(url)
+            return read(page, PageConnection.From.TOP)
+        }
+        // Its last page has been heard, so the tab can go on to this one.
+        readWhenThere(url, queueTab?.takeIf { it in tabs && it === readingTab }, asReader = false)
+        queueTab = awaited?.tab
+    }
+
+    /** Whether the listener follows on screen, and should go on seeing what is read. */
+    private fun watching() = current == null || !player.state.value.active || current === readingTab
+
+    private fun readWhenThere(url: String, into: Tab?, asReader: Boolean) {
+        val watching = watching()
+        dropAwaited()
+        trail += withoutPart(url)
+        val token = player.begin()
+        val tab = into ?: openTab()
+        if (watching) select(tab)
+        tab.session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+        val patience = scope.launch {
+            delay(PATIENCE)
+            giveUp("The next page took too long to load")
+        }
+        awaited = Awaited(tab, token, asReader, patience)
+        load(url, tab)
+    }
+
+    private fun arrived(page: PageConnection, wanted: Awaited) = page.extract(PageConnection.From.TOP) { text ->
+        // Without a text, the page has already been replaced by another, which will report too.
+        if (awaited !== wanted || text == null) return@extract
+        dropAwaited()
+        val shown = if (wanted.asReader) reader(text, page).also { wanted.tab.document = it } else page
+        setReading(shown)
+        player.play(wanted.token, text, shown)
+    }
+
+    private fun giveUp(why: String) {
+        val token = awaited?.token ?: return
+        dropAwaited()
+        player.cancel(token, why)
+    }
+
+    private fun dropAwaited() {
+        awaited?.patience?.cancel()
+        awaited = null
+    }
+
+    private fun withoutPart(url: String) = url.substringBefore('#')
+
+    fun queueUp(tab: Tab) {
+        val document = tab.document?.takeIf { it.source == null }
+        added(if (document != null) queue.add(document) else queue.add(tab.title, tab.url))
+    }
+
+    fun queueUp(title: String, url: String) = added(queue.add(title, url))
+
+    private fun added(new: Boolean) =
+        notify(if (new) "Added to the listening queue" else "It is in the listening queue already")
+
+    // Reading on its own, and files
+
+    /** Shows only the text of [tab]'s page. If it is being read, that goes on there. */
+    fun showReader(tab: Tab) {
+        if (tab.pdf) return openPdf(tab)
+        val page = tab.page ?: return notify("Wait for the page to load")
+        val now = player.current().takeIf { reading === page }
+        if (now != null) {
+            val document = reader(now, page)
+            tab.document = document
+            setReading(document)
+            return player.follow(document)
+        }
+        page.extract(PageConnection.From.SCREEN) { text ->
+            when {
+                text == null || tab.page !== page -> Unit
+                text.blocks.isEmpty() -> notify("There is no text on this page")
+                else -> tab.document = reader(text, page)
+            }
+        }
+    }
+
+    private fun reader(text: PageText, page: PageConnection) =
+        OpenDocument(text.title, text.language, text.blocks, page).apply {
+            top = text.blocks.indexOfFirst { it.id == text.startBlock }.coerceAtLeast(0)
+        }
+
+    private fun hasPageBehind(tab: Tab) = tab.document != null && tab.url.isNotBlank()
+
+    private fun closeReader(tab: Tab) {
+        val document = tab.document ?: return
+        tab.document = null
+        val page = tab.page
+        if (reading !== document || page == null || document.source !== page) return
+        setReading(page)
+        player.follow(page)
+    }
+
+    private fun show(document: OpenDocument, tab: Tab) {
+        tab.title = document.title
+        tab.document = document
+    }
+
+    /** Opens a file's text in a tab of its own. The file is read into memory and not kept. */
+    fun openFile(name: String, open: () -> InputStream) = whenRead(name, open) { show(it, newTab()) }
+
+    fun openText(text: String) {
+        if (text.isBlank()) return notify("There is no text to read")
+        show(OpenDocument(DocumentReader.shared(text)), newTab())
+    }
+
+    private var opened = 0
+
+    private fun whenRead(name: String, open: () -> InputStream, then: (OpenDocument) -> Unit) {
+        val now = ++opened
+        opening = true
+        scope.launch {
+            val document = runCatching {
+                withContext(Dispatchers.IO) { open().use { DocumentReader.read(it, name) } }
+            }
+            // Another has been asked for, or everything closed.
+            if (now != opened) return@launch
+            opening = false
+            document.onSuccess { then(OpenDocument(it)) }.onFailure {
+                notify(
+                    when (it) {
+                        is UnreadableFile -> it.message.orEmpty()
+                        is OutOfMemoryError -> "This file is too large"
+                        else -> "This file could not be opened"
+                    }
+                )
+            }
+        }
+    }
+
+    /** The browser shows PDFs by itself, but their text has to be taken out before it can be read. */
+    private fun openPdf(tab: Tab, then: (OpenDocument) -> Unit = {}) {
+        val url = tab.url
+        tab.session.pdfFileSaver.save().accept({ response ->
+            val body = response?.body ?: return@accept notify("This PDF could not be read")
+            whenRead(tab.title.ifBlank { "PDF" }, { body }) {
+                if (tab !in tabs || tab.url != url) return@whenRead
+                tab.document = it
+                then(it)
+            }
+        }, { notify("This PDF could not be read") })
+    }
+
+    // Downloads
+
+    /** Leaves the private session behind: it is only ever saved where the user says. */
+    fun saveDownload(to: Uri) {
+        val wanted = download ?: return
+        download = null
+        notify("Saving ${wanted.name}")
+        scope.launch(Dispatchers.IO) {
+            val done = runCatching {
+                wanted.body.use { from ->
+                    (context.contentResolver.openOutputStream(to) ?: throw IOException()).use(from::copyTo)
+                }
+            }
+            if (done.isFailure) runCatching { DocumentsContract.deleteDocument(context.contentResolver, to) }
+            withContext(Dispatchers.Main) {
+                notify(if (done.isSuccess) "Saved ${wanted.name}" else "${wanted.name} could not be saved")
+            }
+        }
+    }
+
+    fun readDownload() {
+        val wanted = download ?: return
+        download = null
+        openFile(wanted.name) { wanted.body }
+    }
+
+    fun discardDownload() {
+        val unwanted = download ?: return
+        download = null
+        scope.launch(Dispatchers.IO) { runCatching { unwanted.body.close() } }
+    }
+
+    // The page
+
+    fun setDesktop(tab: Tab, on: Boolean) {
+        tab.desktop = on
+        tab.session.settings.userAgentMode =
+            if (on) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        tab.session.settings.viewportMode =
+            if (on) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        tab.session.reload()
+    }
+
+    fun adsAllowed(tab: Tab) = hostOf(tab.url) in blocker.allowed
+
+    fun allowAds(tab: Tab, allow: Boolean) {
+        blocker.allow(hostOf(tab.url) ?: return, allow)
+        tab.session.reload()
+    }
+
+    /** The current text of [tab], for making a file of it. */
+    fun text(tab: Tab, answer: (PageText?) -> Unit) {
+        val document = tab.document
+        when {
+            document != null -> answer(document.text(fromTop = true))
+            tab.pdf -> openPdf(tab) { answer(it.text(fromTop = true)) }
+            // Asked anew, the page would number its text afresh while that is being marked.
+            tab.page != null && reading === tab.page && player.current() != null -> answer(player.current())
+            else -> tab.page?.extract(PageConnection.From.TOP, answer) ?: notify("Wait for the page to load")
+        }
+    }
+
+    // Translation: done on the phone, by models from Mozilla.
+
+    suspend fun languages(): TranslationsController.RuntimeTranslation.TranslationSupport? {
+        if (RuntimeTranslation.isTranslationsEngineSupported().await() != true) return null
+        return RuntimeTranslation.listSupportedLanguages().await()
+    }
+
+    suspend fun downloadSize(from: String, to: String): Long = RuntimeTranslation.checkPairDownloadSize(from, to).await() ?: 0
+
+    fun translate(tab: Tab, from: String, to: String) {
+        notify("Translating on this phone…")
+        val how = TranslationsController.SessionTranslation.TranslationOptions.Builder().downloadModel(true).build()
+        val translation = tab.session.sessionTranslation ?: return
+        translation.translate(from, to, how).accept({}, { notify("This page could not be translated") })
+    }
+
+    fun showOriginal(tab: Tab) {
+        tab.session.sessionTranslation?.restoreOriginalPage()?.accept({}, { notify("Reload the page to see the original") })
+    }
 
     private fun listen(tab: Tab) {
         val extension = reader ?: return
@@ -319,10 +694,11 @@ class Browser(
             }
             val docId = message.optString("docId")
             // The page being read, restored by Back, picks its highlighting up again.
-            val known = reading?.takeIf { it.docId == docId }
-            val page = known?.also { it.port = port } ?: PageConnection(docId, port)
+            val known = (reading as? PageConnection)?.takeIf { it.docId == docId }
+            val page = known?.also { it.port = port } ?: PageConnection(docId, port, port.sender.url)
             connection = page
             tab.page = page
+            awaited?.takeIf { it.tab === tab }?.let { arrived(page, it) }
             val site = hostOf(port.sender.url)?.let(remembered::siteFor) ?: return
             // The address with its #part, which the sender's lacks, is known to the tab only.
             if (keeper.active) page.keepPlace(site.places.lastOrNull { it.url == tab.url }?.scroll ?: 0)
@@ -359,8 +735,22 @@ class Browser(
         override fun onCloseRequest(session: GeckoSession) = close(tab)
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-            response.body?.close()
-            notify("Downloads are not supported")
+            if (awaited?.tab === tab) giveUp("The next page is a file, not a page")
+            val body = response.body ?: return notify("There is nothing to save")
+            discardDownload()
+            val type = response.headers["Content-Type"]?.substringBefore(';')?.trim()?.ifBlank { null }
+            val name = URLUtil.guessFileName(response.uri, response.headers["Content-Disposition"], type)
+            download = Download(
+                Uploads.safe(name), type ?: "application/octet-stream",
+                response.headers["Content-Length"]?.toLongOrNull(), body,
+            )
+        }
+
+        override fun onContextMenu(
+            session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement,
+        ) {
+            val link = element.linkUri?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return
+            heldLink = HeldLink(link, element.linkText?.trim().orEmpty().ifBlank { element.title.orEmpty() })
         }
 
         override fun onCrash(session: GeckoSession) = reopen()
@@ -418,6 +808,7 @@ class Browser(
 
         override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String> {
             tab.title = "Page not loaded"
+            if (awaited?.tab === tab) giveUp("The next page could not be loaded")
             return GeckoResult.fromValue(ErrorPage.uri(uri.orEmpty(), error))
         }
     }
@@ -426,10 +817,15 @@ class Browser(
         override fun onPageStart(session: GeckoSession, url: String) {
             tab.loading = true
             tab.progress = 0
+            tab.pdf = false
+            tab.translated = false
+            // The text of the page that is now being left.
+            if (tab.document?.source != null) tab.document = null
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
             tab.loading = false
+            session.isPdfJs.accept({ tab.pdf = it == true }, {})
         }
 
         override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -445,6 +841,8 @@ class Browser(
     }
 
     private companion object {
+        /** For a page to load, on a slow connection. */
+        const val PATIENCE = 60_000L
         val PAGE_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript", "moz-extension", "resource")
     }
 }

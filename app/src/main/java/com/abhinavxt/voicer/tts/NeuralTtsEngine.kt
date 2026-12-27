@@ -30,7 +30,7 @@ class NeuralTtsEngine(
     private val installed: () -> List<NeuralVoice>,
     private val synthesizer: Synthesizer,
     private val scope: CoroutineScope,
-    private val play: suspend (audio: Audio, pitch: Float) -> Unit = ::playAudio,
+    private val play: suspend (audio: Audio, pitch: Float, volume: () -> Float) -> Unit = ::playAudio,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : TtsEngine {
 
@@ -44,6 +44,7 @@ class NeuralTtsEngine(
     private var current: Request? = null
     private var playing: Job? = null
     private var unloading: Job? = null
+    @Volatile private var volume = 1f
 
     override fun prepare(onReady: (error: String?) -> Unit) = onReady(null)
 
@@ -70,7 +71,7 @@ class NeuralTtsEngine(
         playing = scope.launch {
             val problem = audio.await().mapCatching {
                 listener.onStart()
-                play(it, pitch)
+                play(it, pitch) { volume }
             }.exceptionOrNull()
             when (problem) {
                 null -> listener.onDone()
@@ -86,11 +87,30 @@ class NeuralTtsEngine(
         }
     }
 
-    override fun upcoming(texts: List<String>, speed: Float) {
-        val now = current ?: return
-        val next = texts.map { Request(now.voice, it, speed) }
-        keep(next.toSet() + now)
-        next.forEach(::make)
+    override fun upcoming(next: List<Utterance>, speed: Float) {
+        if (next.isEmpty() && playing == null) return
+        val voices = installed().associateBy { it.id }
+        val requests = next.mapNotNull { one -> voices[one.voice]?.let { Request(it, one.text, speed) } }
+        // Another engine may be speaking, between two sentences of this one.
+        unloading?.cancel()
+        keep(requests.toSet() + setOfNotNull(current))
+        requests.forEach(::make)
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+    }
+
+    /** Makes sound for a file rather than for listening. Call [rendered] after the last one. */
+    suspend fun render(what: Utterance, speed: Float): Audio {
+        val voice = installed().firstOrNull { it.id == what.voice }
+            ?: throw java.io.IOException("the voice is no longer on the phone")
+        unloading?.cancel()
+        return withContext(worker) { synthesizer.generate(voice, what.text, speed) }
+    }
+
+    fun rendered() {
+        if (playing?.isActive != true) unloadLater()
     }
 
     private fun make(request: Request): Deferred<Result<Audio>> = made.getOrPut(request) {
@@ -109,6 +129,10 @@ class NeuralTtsEngine(
         playing?.cancel()
         playing = null
         keep(setOfNotNull(current))
+        unloadLater()
+    }
+
+    private fun unloadLater() {
         unloading?.cancel()
         // The larger voices take hundreds of megabytes.
         unloading = scope.launch {
