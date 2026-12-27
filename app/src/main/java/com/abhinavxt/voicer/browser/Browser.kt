@@ -24,13 +24,18 @@ import org.mozilla.geckoview.WebResponse
 
 /**
  * The tabs and the engine behind them. Every tab is a Gecko private session: cookies, cache and site storage
- * stay in memory and go when the last one closes. Nothing here writes to disk. Main thread only.
+ * stay in memory (see [MemoryOnly]) and go when the last one closes. Main thread only.
  */
 class Browser(context: Context, private val player: SpeechPlayer, private val notify: (String) -> Unit) {
+
+    init {
+        MemoryOnly.removeLeftovers(context)
+    }
 
     private val runtime = GeckoRuntime.create(
         context,
         GeckoRuntimeSettings.Builder()
+            .configFilePath(MemoryOnly.configFile(context))
             .remoteDebuggingEnabled(false)
             .aboutConfigEnabled(false)
             .loginAutofillEnabled(false)

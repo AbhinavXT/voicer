@@ -4,6 +4,7 @@ An Android browser that is always private and reads web pages aloud.
 
 - **Private, always.** Every tab is a Gecko private session. Cookies, cache and site storage stay in memory and
   are gone when the tabs close. There is no history, and screenshots are blocked.
+  Storage that Gecko would back with files (IndexedDB, service workers) is off, so a few web apps may not work.
 - **Reads any page.** Tap the headphones to listen from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
@@ -30,6 +31,7 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 | Finding, marking and following text in the page | `app/src/main/assets/reader` (a bundled WebExtension) |
 | Tabs, private sessions, link to the page script | `browser/` |
 | Sentence queue, engines, media controls | `tts/` |
+| Keeping Gecko off the disk | `browser/MemoryOnly.kt` |
 | Screens | `ui/` |
 
 `SpeechPlayer` holds the page's whole text, so reading does not depend on the page staying open. A new voice

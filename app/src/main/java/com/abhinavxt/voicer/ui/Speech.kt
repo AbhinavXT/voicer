@@ -27,6 +27,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -117,7 +118,8 @@ fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
 
     LaunchedEffect(online, language) { player.prepareVoices { voices = player.voices() } }
 
-    ModalBottomSheet(onDismissRequest = onClose) {
+    // Fully open at once, or the voice list would start out of sight.
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text("Speed ${label(speed)}")
             Slider(
