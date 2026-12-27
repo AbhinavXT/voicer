@@ -2,22 +2,31 @@ package com.abhinavxt.voicer.tts
 
 import java.util.Locale
 
-/** The downloaded neural voices and the phone's own, as one engine. */
-class CombinedTtsEngine(private val neural: TtsEngine, private val system: TtsEngine) : TtsEngine {
-    private var current = system
+/**
+ * The downloaded neural voices, and those of the engines installed on the phone, as one engine. The [installed]
+ * ones come in order of preference: should two have a voice of the same id, the first one's is used.
+ */
+class CombinedTtsEngine(private val neural: TtsEngine, private val installed: List<TtsEngine>) : TtsEngine {
+    private var current = neural
 
-    /** Neural voices work even on a phone that has no speech engine. */
-    override fun prepare(onReady: (error: String?) -> Unit) = system.prepare { error ->
-        onReady(error?.takeIf { neural.voices(null, false).isEmpty() })
+    /** Any engine will do, and neural voices work even on a phone that has none. */
+    override fun prepare(onReady: (error: String?) -> Unit) {
+        val errors = mutableListOf<String?>()
+        for (engine in installed) engine.prepare { error ->
+            errors += error
+            if (errors.size == installed.size) {
+                onReady(errors.last().takeIf { null !in errors && neural.voices(null, false).isEmpty() })
+            }
+        }
     }
 
     /** Neural voices first: the listener went and got them. */
     override fun voices(language: Locale?, allowOnline: Boolean): List<VoiceInfo> =
-        neural.voices(language, allowOnline) + system.voices(language, allowOnline)
+        (listOf(neural) + installed).flatMap { it.voices(language, allowOnline) }.distinctBy { it.id }
 
     override fun setVoice(id: String): Boolean {
-        val engine = if (id.startsWith(NeuralVoice.PREFIX)) neural else system
-        if (!engine.setVoice(id)) return false
+        val engines = if (id.startsWith(NeuralVoice.PREFIX)) listOf(neural) else installed
+        val engine = engines.firstOrNull { it.setVoice(id) } ?: return false
         if (engine !== current) current.stop()
         current = engine
         return true

@@ -46,8 +46,22 @@ import com.abhinavxt.voicer.ui.Asking
 import com.abhinavxt.voicer.ui.GestureHint
 import com.abhinavxt.voicer.ui.GesturesSheet
 import com.abhinavxt.voicer.ui.LockScreen
-import com.abhinavxt.voicer.ui.VoicerTheme
+import com.abhinavxt.voicer.ui.StartPage
+import com.abhinavxt.voicer.ui.ThemeSheet
+import com.abhinavxt.voicer.ui.VoiceSheet
 import com.abhinavxt.voicer.ui.strokes
+import com.abhinavxt.voicer.ui.theme.Accent
+import com.abhinavxt.voicer.ui.theme.AppTheme
+import com.abhinavxt.voicer.ui.theme.Look
+import com.abhinavxt.voicer.ui.theme.SavedLook
+import com.abhinavxt.voicer.ui.theme.VoicerTheme
+import com.abhinavxt.voicer.tts.SpeechPlayer
+import com.abhinavxt.voicer.tts.StoredVoiceSettings
+import com.abhinavxt.voicer.tts.TtsEngine
+import com.abhinavxt.voicer.tts.VoiceInfo
+import com.abhinavxt.voicer.tts.VoiceSource
+import com.abhinavxt.voicer.tts.VoiceStore
+import kotlinx.coroutines.MainScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -62,6 +76,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.util.Locale
 
 /** The app class itself would start the browser engine, which only runs on a phone. */
 @RunWith(RobolectricTestRunner::class)
@@ -268,5 +283,85 @@ class ScreensTest {
         compose.setContent { VoicerTheme { GestureHint(listOf(UP, LEFT), GestureAction.CLOSE_TAB) } }
         compose.onNodeWithContentDescription("up then left").assertExists()
         compose.onNodeWithText("Close tab").assertExists()
+    }
+
+    // Themes
+
+    @Test
+    fun `a theme is picked, applies at once and is kept`() {
+        fun saved() = SavedLook(context.getSharedPreferences("look", Context.MODE_PRIVATE))
+        val now = saved()
+        compose.setContent {
+            VoicerTheme(now.look) { ThemeSheet(now.look, now::change) {} }
+        }
+        picture("theme-default")
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("Teal"))
+        compose.onNodeWithText("Teal").performClick()
+        assertEquals(Accent.TEAL, saved().look.accent)
+        compose.onNodeWithText("Nord").performClick()
+        compose.onNodeWithText("Accent colour").assertDoesNotExist()
+        picture("theme-nord")
+        list.performScrollToNode(hasText("Custom"))
+        compose.onNodeWithText("Custom").performClick()
+        compose.onNodeWithContentDescription("Background F5F0E8").performClick()
+        compose.onNodeWithContentDescription("Text 5F4B32").performClick()
+        compose.onNodeWithText("Your own").assertExists()
+        picture("theme-custom")
+        assertEquals(now.look, saved().look)
+        assertEquals(AppTheme.CUSTOM, saved().look.theme)
+        compose.onNodeWithContentDescription("Text automatic").performClick()
+        assertNull(saved().look.text)
+    }
+
+    @Test
+    fun `the start page in every theme`() {
+        var look by mutableStateOf(Look())
+        compose.setContent {
+            VoicerTheme(look) {
+                androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                    StartPage(true, {}, emptyList(), {}, {}, {}, {})
+                }
+            }
+        }
+        for (theme in AppTheme.entries) {
+            look = Look(theme)
+            picture("start-$theme")
+        }
+        compose.onNodeWithText("Choose a voice", substring = true).assertExists()
+    }
+
+    // Voices
+
+    @Test
+    fun `each maker's voices have a place of their own`() {
+        val engine = object : TtsEngine {
+            override fun prepare(onReady: (String?) -> Unit) = onReady(null)
+            override fun voices(language: Locale?, allowOnline: Boolean) =
+                listOf(VoiceInfo("n", "United Kingdom Emma · female, Kokoro 1.0", Locale.UK, false, VoiceSource.KOKORO)) +
+                    VoiceInfo("r", "United States Ryan · male, Piper, high", Locale.US, false, VoiceSource.PIPER) +
+                    listOf("Blake", "Avery", "Quinn", "Rowan", "Casey", "Morgan").map {
+                        VoiceInfo("g$it", "United States $it · Google", Locale.US, false, VoiceSource.GOOGLE)
+                    } + VoiceInfo("p", "United States Riley · phone voice", Locale.US, false)
+            override fun setVoice(id: String) = true
+            override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) = Unit
+            override fun stop() = Unit
+        }
+        val scope = MainScope()
+        val settings = StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE))
+        settings.setVoiceFor(Locale.getDefault().language, "gMorgan")
+        val player = SpeechPlayer(engine, settings, scope) {}
+        compose.setContent { VoicerTheme { VoiceSheet(player, VoiceStore(File(context.filesDir, "v"), scope)) {} } }
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("Piper"))
+        list.performScrollToNode(hasText("United States Morgan"))
+        picture("voices")
+        list.performScrollToNode(hasText("Show all 6"))
+        compose.onNodeWithText("Show all 6").performClick()
+        list.performScrollToNode(hasText("United States Casey"))
+        compose.onNodeWithText("United States Casey").performClick()
+        assertEquals("gCasey", settings.voiceFor(Locale.getDefault().language))
+        list.performScrollToNode(hasText("This phone's own"))
+        picture("voices-end")
     }
 }

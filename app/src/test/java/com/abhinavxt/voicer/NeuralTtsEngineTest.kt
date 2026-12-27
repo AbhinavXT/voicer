@@ -127,7 +127,7 @@ class NeuralTtsEngineTest {
             override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) { spoken += text }
             override fun stop() = Unit
         }
-        val engine = CombinedTtsEngine(engine(), system)
+        val engine = CombinedTtsEngine(engine(), listOf(system))
         var error: String? = "not called"
         engine.prepare { error = it }
         assertEquals(null, error)
@@ -142,5 +142,35 @@ class NeuralTtsEngineTest {
         installed = emptyList()
         engine.prepare { error = it }
         assertEquals("no engine", error)
+    }
+
+    @Test
+    fun oneWorkingEngineIsEnoughAndTheFirstWithAVoiceSpeaksIt() = runTest {
+        val neural = engine()
+        installed = emptyList()
+        val used = mutableListOf<String>()
+        class Fake(val name: String, val error: String?, vararg val ids: String) : TtsEngine {
+            var ready: ((String?) -> Unit)? = null
+            override fun prepare(onReady: (String?) -> Unit) { ready = onReady }
+            override fun voices(language: Locale?, allowOnline: Boolean) = ids.map { VoiceInfo(it, name, Locale.US, false) }
+            override fun setVoice(id: String) = id in ids
+            override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) { used += name }
+            override fun stop() = Unit
+        }
+        val google = Fake("google", null, "a", "both")
+        val phone = Fake("phone", "broken", "b", "both")
+        val engine = CombinedTtsEngine(neural, listOf(google, phone))
+        val answers = mutableListOf<String?>()
+        engine.prepare { answers += it }
+        phone.ready!!(phone.error)
+        assertTrue("it waits for both", answers.isEmpty())
+        google.ready!!(google.error)
+        assertEquals(listOf<String?>(null), answers)
+        assertEquals(listOf("a", "both", "b"), engine.voices(Locale.US, false).map { it.id })
+        for (id in listOf("b", "both")) {
+            assertTrue(engine.setVoice(id))
+            engine.speak("x", 1f, 1f, listener("x"))
+        }
+        assertEquals(listOf("phone", "google"), used)
     }
 }

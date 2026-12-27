@@ -53,7 +53,7 @@ class NeuralTtsEngine(
             compareByDescending<NeuralVoice> { language != null && it.locale.country.equals(language.country, true) }
                 .thenByDescending { it.locale.country.equals(Locale.getDefault().country, true) }
         )
-        .map { VoiceInfo(it.id, it.label, it.locale, online = false) }
+        .map { VoiceInfo(it.id, it.label, it.locale, online = false, it.model.family.source) }
 
     override fun setVoice(id: String): Boolean {
         voice = installed().firstOrNull { it.id == id } ?: return false

@@ -12,11 +12,14 @@ An Android browser that is private by default and reads web pages aloud.
 - **App lock.** Turned on in the menu, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
 - **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
   Draw your own and choose what they do under "Gestures" in the menu.
+- **Themes.** The same as NovelForge's: light, dark or the phone's choice with an accent colour, twelve ready-made
+  palettes such as Paper, Nord and AMOLED, or your own colours. Sites with a dark look follow it.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
-- **Neural voices.** Kokoro, Kitten and Piper voices in 24 languages, downloaded under Voice settings and run on the
-  phone. They mark the sentence being read, but not each word.
+- **Google's voices**, and those of the phone's own speech engine if that is another, listed apart from the others.
+- **Neural voices.** Kokoro, Kitten and Piper voices in 24 languages, each kind in its own list. They are downloaded
+  under Voice settings and run on the phone. They mark the sentence being read, but not each word.
 - **Offline voices by default.** Online voices send the page's text to their provider, so they are opt-in.
 
 ## Build
@@ -43,6 +46,7 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 | Sentence queue, engines, media controls | `tts/` |
 | Neural voices: list, downloads, synthesis | `tts/NeuralCatalog.kt`, `VoiceStore.kt`, `SherpaSynthesizer.kt` |
 | Keeping Gecko off the disk | `browser/MemoryOnly.kt` |
+| Themes: what can be chosen, and its colours | `ui/theme/` |
 | Screens | `ui/` |
 
 `SpeechPlayer` holds the page's whole text, so reading does not depend on the page staying open. A new voice

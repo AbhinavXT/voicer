@@ -3,9 +3,11 @@ package com.abhinavxt.voicer.browser
 import android.app.Activity
 import android.app.AlertDialog
 import android.text.InputType
+import android.view.ContextThemeWrapper
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import com.abhinavxt.voicer.R
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -15,6 +17,10 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 /** Dialogs that pages ask for: alerts, questions, drop-down lists and sign-ins. */
 class Prompts(private val activity: Activity) : PromptDelegate {
     private val open = mutableSetOf<AlertDialog>()
+
+    var dark = false
+    private val themed
+        get() = ContextThemeWrapper(activity, if (dark) R.style.Theme_Voicer_Dark else R.style.Theme_Voicer_Light)
 
     /** While the app is locked. The questions wait: pages have to be answered. */
     var hidden = false
@@ -110,7 +116,7 @@ class Prompts(private val activity: Activity) : PromptDelegate {
         val closed = {
             if (open.remove(dialog) && !prompt.isComplete) answer(prompt.dismiss())
         }
-        dialog = AlertDialog.Builder(activity)
+        dialog = AlertDialog.Builder(themed)
             .setTitle(title?.ifBlank { null })
             .setMessage(message?.ifBlank { null })
             .apply { build(answer) }
@@ -129,13 +135,13 @@ class Prompts(private val activity: Activity) : PromptDelegate {
         return result
     }
 
-    private fun field(text: String?) = EditText(activity).apply {
+    private fun field(text: String?) = EditText(themed).apply {
         setText(text.orEmpty())
         setSingleLine()
         imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
     }
 
-    private fun column(vararg fields: EditText) = LinearLayout(activity).apply {
+    private fun column(vararg fields: EditText) = LinearLayout(themed).apply {
         orientation = LinearLayout.VERTICAL
         val pad = (20 * resources.displayMetrics.density).toInt()
         setPadding(pad, 0, pad, 0)

@@ -62,6 +62,15 @@ class Browser(
             .build()
     )
 
+    /** Which of their looks pages should show, if they have two. Null goes by the phone. */
+    fun preferDark(dark: Boolean?) {
+        runtime.settings.preferredColorScheme = when (dark) {
+            null -> GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM
+            true -> GeckoRuntimeSettings.COLOR_SCHEME_DARK
+            false -> GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
+        }
+    }
+
     private val main = Handler(Looper.getMainLooper())
 
     val tabs = mutableStateListOf<Tab>()

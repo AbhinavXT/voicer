@@ -13,7 +13,9 @@ class NeuralModel(
     val modelFile: String,
     voices: (NeuralModel) -> List<NeuralVoice>,
 ) {
-    enum class Family { PIPER, KITTEN, KOKORO }
+    enum class Family(val source: VoiceSource) {
+        PIPER(VoiceSource.PIPER), KITTEN(VoiceSource.KITTEN), KOKORO(VoiceSource.KOKORO)
+    }
 
     val url get() = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$id.tar.bz2"
 

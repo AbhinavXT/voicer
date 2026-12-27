@@ -32,6 +32,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.browser.RememberedSite
+import com.abhinavxt.voicer.ui.theme.Marker
 
 private val HEADLINE = "Any page on the web, read aloud.".split(" ")
 

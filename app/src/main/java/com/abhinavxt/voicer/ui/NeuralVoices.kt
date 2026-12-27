@@ -47,9 +47,9 @@ fun NeuralVoicesSheet(store: VoiceStore, language: Locale, onClose: () -> Unit) 
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             item {
-                Text("Neural voices", style = MaterialTheme.typography.titleLarge)
+                Text("Get voices", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "They sound more natural, and run on this phone: what they read is not sent anywhere. " +
+                    "Kokoro, Kitten and Piper voices run on this phone: what they read is not sent anywhere. " +
                         "Kokoro sounds best but needs a fast phone. Voices come from GitHub; keep Voicer open meanwhile.",
                     Modifier.padding(top = 8.dp),
                     style = MaterialTheme.typography.bodyMedium,
@@ -73,7 +73,9 @@ private fun sections(first: Locale): List<Pair<String, List<NeuralModel>>> {
     val (matching, others) = NeuralCatalog.models.partition { model -> model.languages.any { sameLanguage(it, first) } }
     val (several, single) = others.partition { it.languages.size > 1 }
     return buildList {
-        add(first.displayLanguage to matching)
+        for ((family, models) in matching.groupBy { it.family }) {
+            add("${first.displayLanguage} · ${family.source.label}" to models)
+        }
         add("Several languages" to several)
         addAll(single.groupBy { it.languages.single().displayLanguage }.toSortedMap().toList())
     }.filter { it.second.isNotEmpty() }

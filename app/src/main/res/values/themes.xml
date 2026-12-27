@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Voicer" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/background</item>
-        <item name="android:colorAccent">@color/accent</item>
+    <!-- The window until the chosen theme is on it. The other two are for the dialogs pages open. -->
+    <style name="Theme.Voicer" parent="Theme.Voicer.Light" />
+
+    <style name="Theme.Voicer.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/background_light</item>
+        <item name="android:colorAccent">@color/accent_light</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.Voicer.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background_dark</item>
+        <item name="android:colorAccent">@color/accent_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 </resources>

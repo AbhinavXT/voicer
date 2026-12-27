@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.R
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.Tab
+import com.abhinavxt.voicer.ui.theme.Marker
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

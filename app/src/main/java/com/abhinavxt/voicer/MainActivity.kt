@@ -3,26 +3,32 @@ package com.abhinavxt.voicer
 import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toDrawable
 import com.abhinavxt.voicer.browser.PageConnection
 import com.abhinavxt.voicer.browser.Prompts
 import com.abhinavxt.voicer.browser.SelectionMenu
 import com.abhinavxt.voicer.ui.BrowserScreen
 import com.abhinavxt.voicer.ui.LockScreen
-import com.abhinavxt.voicer.ui.VoicerTheme
+import com.abhinavxt.voicer.ui.theme.VoicerTheme
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VoicerApp
@@ -47,14 +53,19 @@ class MainActivity : ComponentActivity() {
         val selection = SelectionMenu(this) { listen(PageConnection.From.SELECTION) }
         if (savedInstanceState == null) open(intent)
         setContent {
-            VoicerTheme {
+            val look = app.saved.look
+            val dark = look.isDark(isSystemInDarkTheme())
+            VoicerTheme(look) {
+                val background = MaterialTheme.colorScheme.background.toArgb()
+                LaunchedEffect(look.followsSystem, dark, background) { dress(look.followsSystem, dark, background) }
                 // What the browser shows is not merely covered: while locked, it is not there.
                 val kept = rememberSaveableStateHolder()
                 if (lock.locked) {
                     LockScreen(canAsk, { lock.ask(check::launch) }, ::setScreenLock, ::erase)
                 } else kept.SaveableStateProvider("browser") {
                     BrowserScreen(
-                        app.browser, app.player, app.voices, app.gestures, selection, ::listen, lock.enabled, ::toggleLock,
+                        app.browser, app.player, app.voices, app.gestures, app.saved, selection, ::listen,
+                        lock.enabled, ::toggleLock,
                     )
                 }
             }
@@ -92,10 +103,16 @@ class MainActivity : ComponentActivity() {
         prompts.hidden = false
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // The window outlives a change between light and dark; the status bar's icons have to follow it.
-        enableEdgeToEdge()
+    /** What is not drawn by Compose follows the theme too: the bars' icons, the window, pages and their dialogs. */
+    private fun dress(followsSystem: Boolean, dark: Boolean, background: Int) {
+        enableEdgeToEdge(
+            SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+            // Behind a phone's three buttons; Android draws its own behind gestures.
+            SystemBarStyle.auto(0xE6FFFFFF.toInt(), 0x801B1B1B.toInt()) { dark },
+        )
+        window.setBackgroundDrawable(background.toDrawable())
+        prompts.dark = dark
+        app.browser.preferDark(dark.takeUnless { followsSystem })
     }
 
     override fun onNewIntent(intent: Intent) {

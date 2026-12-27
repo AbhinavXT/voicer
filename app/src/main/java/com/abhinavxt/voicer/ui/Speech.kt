@@ -1,5 +1,9 @@
 package com.abhinavxt.voicer.ui
 
+import android.content.Intent
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -42,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -63,7 +69,10 @@ import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechState
 import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.VoiceInfo
+import com.abhinavxt.voicer.tts.SystemTtsEngine
+import com.abhinavxt.voicer.tts.VoiceSource
 import com.abhinavxt.voicer.tts.VoiceStore
+import com.abhinavxt.voicer.ui.theme.Marker
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -137,7 +146,7 @@ fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit
 }
 
 /** Voices shown before "Show all"; Kokoro alone brings dozens. */
-private const val FEW = 5
+private const val FEW = 4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -156,12 +165,19 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
 
     val installed by store.installed.collectAsState()
     var showDownloads by remember { mutableStateOf(false) }
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(emptySet<VoiceSource>()) }
+    var returned by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val google = remember(returned) { SystemTtsEngine.hasGoogle(context) }
+    // Its voices can have been added or removed there.
+    val visit = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { returned++ }
 
-    LaunchedEffect(online, language, installed) { player.prepareVoices { voices = player.voices() } }
+    LaunchedEffect(online, language, installed, returned) { player.prepareVoices { voices = player.voices() } }
 
     // The voice in use is always among the few. Picking another must not reorder them, so it is looked up once.
-    val few = remember(voices) { (voices.filter { it.id == chosen } + voices.filter { it.id != chosen }).take(FEW) }
+    val sections = remember(voices) {
+        voices.sortedByDescending { it.id == chosen }.groupBy { it.source }
+    }
 
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
@@ -193,28 +209,60 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
                     )
                     FilledTonalButton(onClick = { showDownloads = true }) {
                         Icon(Icons.Default.Add, null, Modifier.padding(end = 6.dp).size(18.dp))
-                        Text("Neural voices")
+                        Text("Get voices")
                     }
                 }
             }
             if (voices.isEmpty()) item {
                 Text(
-                    "None on this phone yet. Neural voices are free to download and sound natural.",
+                    "None on this phone yet. Get some here: they are free and sound natural.",
                     Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(if (showAll) voices else few, key = { it.id }) { voice ->
-                VoiceRow(voice, voice.id == chosen) { chosen = voice.id; player.setVoice(voice) }
-            }
-            if (!showAll && voices.size > FEW) item {
-                TextButton(onClick = { showAll = true }) { Text("Show all ${voices.size}") }
+            for (source in VoiceSource.entries) {
+                val all = sections[source].orEmpty()
+                val isGoogle = source == VoiceSource.GOOGLE
+                if (all.isEmpty() && !isGoogle) continue
+                item {
+                    Text(
+                        source.label,
+                        Modifier.padding(top = 12.dp, bottom = 6.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                items(if (source in showAll) all else all.take(FEW), key = { it.id }) { voice ->
+                    VoiceRow(voice, voice.id == chosen) { chosen = voice.id; player.setVoice(voice) }
+                }
+                if (source !in showAll && all.size > FEW) item {
+                    TextButton(onClick = { showAll += source }) { Text("Show all ${all.size}") }
+                }
+                if (isGoogle) item {
+                    val hint = when {
+                        !google -> "To use Google's voices, install Speech Services by Google from the Play Store."
+                        !online -> "Some of Google's voices work only online. Allow online voices below to see them."
+                        all.isEmpty() -> "Google has no voice for this language on this phone yet."
+                        else -> null
+                    }
+                    if (hint != null) Text(
+                        hint, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (google) TextButton(onClick = {
+                        // Google's own list of voices to download, or else the phone's speech settings.
+                        runCatching {
+                            visit.launch(
+                                Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).setPackage(SystemTtsEngine.GOOGLE)
+                            )
+                        }.recoverCatching { visit.launch(Intent("com.android.settings.TTS_SETTINGS")) }
+                    }) { Text("Download Google voices") }
+                }
             }
             item {
                 Text(
                     "While reading", Modifier.padding(top = 16.dp).semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Toggle("Mark each word as it is read", "Neural voices mark only the sentence", words) {
+                Toggle("Mark each word as it is read", "Kokoro, Kitten and Piper mark only the sentence", words) {
                     words = it
                     settings.highlightWords = it
                 }

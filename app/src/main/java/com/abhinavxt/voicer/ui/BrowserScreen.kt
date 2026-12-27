@@ -103,6 +103,8 @@ import com.abhinavxt.voicer.gesture.Stroke
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.VoiceStore
+import com.abhinavxt.voicer.ui.theme.Marker
+import com.abhinavxt.voicer.ui.theme.SavedLook
 import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoView
 
@@ -112,6 +114,7 @@ fun BrowserScreen(
     player: SpeechPlayer,
     voices: VoiceStore,
     gestures: Gestures,
+    saved: SavedLook,
     selection: SelectionMenu,
     onListen: (From) -> Unit,
     appLock: Boolean,
@@ -121,6 +124,7 @@ fun BrowserScreen(
     val speech by player.state.collectAsState()
     var showTabs by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
+    var showTheme by remember { mutableStateOf(false) }
     var showGestures by remember { mutableStateOf(false) }
     var drawn by remember { mutableStateOf(emptyList<Stroke>()) }
     var editing by remember { mutableStateOf(false) }
@@ -154,6 +158,7 @@ fun BrowserScreen(
                 if (known != null) asking = Asking.Remember(known.name, known.keeps)
                 else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
             },
+            onTheme = { showTheme = true },
             onGestures = { showGestures = true },
             appLock = appLock,
             onAppLock = onAppLock,
@@ -257,6 +262,7 @@ fun BrowserScreen(
             onRemember = browser::remember, onForget = browser::forget, onClearAll = browser::clearEverything,
         )
     }
+    if (showTheme) ThemeSheet(saved.look, saved::change) { showTheme = false }
     if (showGestures) GesturesSheet(gestures) { showGestures = false }
     if (showVoice) VoiceSheet(player, voices) { showVoice = false }
 }
@@ -291,6 +297,7 @@ private fun Actions(
     onTabs: () -> Unit,
     onVoice: () -> Unit,
     onRemember: () -> Unit,
+    onTheme: () -> Unit,
     onGestures: () -> Unit,
     appLock: Boolean,
     onAppLock: () -> Unit,
@@ -351,6 +358,7 @@ private fun Actions(
                 if (known) "What is remembered here" else "Remember this site",
                 enabled = known || tab?.url.orEmpty().startsWith("http"), action = onRemember,
             )
+            item("Theme", action = onTheme)
             item("Gestures", action = onGestures)
             item(if (appLock) "Turn off app lock" else "Turn on app lock", action = onAppLock)
             HorizontalDivider(Modifier.padding(vertical = 4.dp))

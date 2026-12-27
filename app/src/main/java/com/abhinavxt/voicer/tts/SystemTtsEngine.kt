@@ -1,6 +1,7 @@
 package com.abhinavxt.voicer.tts
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
@@ -9,8 +10,11 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import java.util.Locale
 
-/** The phone's own text-to-speech engine. */
-class SystemTtsEngine(private val context: Context) : TtsEngine {
+/**
+ * A text-to-speech engine installed on the phone: Google's, or the one the phone is set to use. When those are the
+ * same, only the first has voices.
+ */
+class SystemTtsEngine(private val context: Context, private val source: VoiceSource) : TtsEngine {
 
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -24,15 +28,21 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
         if (ready) return onReady(null)
         waiting += onReady
         if (tts != null) return
-        tts = TextToSpeech(context) { status ->
-            // Posted, because some engines call back before the constructor has returned.
-            main.post { onInit(status) }
-        }
+        // Asked for an engine that is missing, Android would quietly start another.
+        if (source == VoiceSource.GOOGLE && !hasGoogle(context)) return answer("Google's voices are not installed.")
+        // Posted, because some engines call back before the constructor has returned.
+        val onInit = TextToSpeech.OnInitListener { status -> main.post { onInit(status) } }
+        tts = if (source == VoiceSource.GOOGLE) TextToSpeech(context, onInit, GOOGLE) else TextToSpeech(context, onInit)
     }
 
     private fun onInit(status: Int) {
         val engine = tts
-        if (status == TextToSpeech.SUCCESS && engine != null) {
+        if (source == VoiceSource.PHONE && engine?.defaultEngine == GOOGLE) {
+            // Ready, with no voices of its own.
+            engine.shutdown()
+            tts = null
+            ready = true
+        } else if (status == TextToSpeech.SUCCESS && engine != null) {
             engine.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -45,7 +55,10 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
             engine?.shutdown()
             tts = null
         }
-        val error = if (ready) null else "No text-to-speech engine is available. Install one in the phone's settings."
+        answer(if (ready) null else "No text-to-speech engine is available. Install one in the phone's settings.")
+    }
+
+    private fun answer(error: String?) {
         waiting.toList().also { waiting.clear() }.forEach { it(error) }
     }
 
@@ -63,7 +76,7 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
                     .thenByDescending { it.quality }
                     .thenBy { it.name }
             )
-            .map { VoiceInfo(it.name, displayName(it, names), it.locale, it.isNetworkConnectionRequired) }
+            .map { VoiceInfo(it.name, displayName(it, names), it.locale, it.isNetworkConnectionRequired, source) }
     }
 
     // Some engines throw or return null here.
@@ -78,7 +91,7 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
     private fun unnamedVoice(language: Locale): VoiceInfo? {
         val known = listed().isEmpty() &&
             (tts?.isLanguageAvailable(language) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
-        return if (known) VoiceInfo(LANGUAGE + language.toLanguageTag(), language.displayName, language, false) else null
+        return if (known) VoiceInfo(LANGUAGE + language.toLanguageTag(), language.displayName, language, false, source) else null
     }
 
     override fun setVoice(id: String): Boolean {
@@ -145,7 +158,8 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
     private fun displayName(voice: Voice, names: Map<String, Map<String, String>>): String {
         val place = place(voice)
         val name = names[place]?.get(code(voice)) ?: voice.name
-        return VoiceNames.label(place, name, "phone voice", "online".takeIf { voice.isNetworkConnectionRequired })
+        val from = if (source == VoiceSource.GOOGLE) "Google" else "phone voice"
+        return VoiceNames.label(place, name, from, "online".takeIf { voice.isNetworkConnectionRequired })
     }
 
     private fun place(voice: Voice) = voice.locale.displayCountry.ifBlank { voice.locale.displayLanguage }
@@ -153,8 +167,14 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
     /** Google's "en-gb-x-gba-network" and "en-gb-x-gba-local" are the same speaker, online and offline. */
     private fun code(voice: Voice) = voice.name.removeSuffix("-network").removeSuffix("-local")
 
-    private companion object {
-        const val LANGUAGE = "language:"
+    companion object {
+        /** Speech Services by Google. */
+        const val GOOGLE = "com.google.android.tts"
+        private const val LANGUAGE = "language:"
+
+        fun hasGoogle(context: Context): Boolean = context.packageManager
+            .queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE).setPackage(GOOGLE), 0)
+            .isNotEmpty()
     }
 }
 

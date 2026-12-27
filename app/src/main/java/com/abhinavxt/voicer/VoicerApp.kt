@@ -13,7 +13,9 @@ import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechService
 import com.abhinavxt.voicer.tts.StoredVoiceSettings
 import com.abhinavxt.voicer.tts.SystemTtsEngine
+import com.abhinavxt.voicer.tts.VoiceSource
 import com.abhinavxt.voicer.tts.VoiceStore
+import com.abhinavxt.voicer.ui.theme.SavedLook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,7 +35,9 @@ class VoicerApp : Application() {
             { voices.installed.value.flatMap { it.voices } }, SherpaSynthesizer(voices), scope
         )
         SpeechPlayer(
-            CombinedTtsEngine(neural, SystemTtsEngine(this)),
+            CombinedTtsEngine(
+                neural, listOf(SystemTtsEngine(this, VoiceSource.GOOGLE), SystemTtsEngine(this, VoiceSource.PHONE)),
+            ),
             StoredVoiceSettings(getSharedPreferences("voice", MODE_PRIVATE)), scope, ::say,
         ).also { player ->
             scope.launch {
@@ -52,6 +56,7 @@ class VoicerApp : Application() {
     }
 
     val gestures by lazy { Gestures(getSharedPreferences("gestures", MODE_PRIVATE)) }
+    val saved by lazy { SavedLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val lock by lazy { AppLock(this) }
 
     private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()

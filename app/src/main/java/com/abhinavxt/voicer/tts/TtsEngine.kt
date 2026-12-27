@@ -2,12 +2,18 @@ package com.abhinavxt.voicer.tts
 
 import java.util.Locale
 
+/** Where a voice comes from. In the order they are listed in: the downloaded ones first, the most natural on top. */
+enum class VoiceSource(val label: String) {
+    KOKORO("Kokoro"), KITTEN("Kitten"), PIPER("Piper"), GOOGLE("Google"), PHONE("This phone's own")
+}
+
 data class VoiceInfo(
     val id: String,
     val name: String,
     val locale: Locale,
     /** The voice's provider receives the text it reads. */
     val online: Boolean,
+    val source: VoiceSource = VoiceSource.PHONE,
 )
 
 /**
