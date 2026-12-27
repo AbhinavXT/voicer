@@ -257,7 +257,7 @@ private fun VoiceRow(voice: VoiceInfo, chosen: Boolean, onPick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(chosen, onClick = null)
-        // Engines name voices "Emma · United Kingdom, female (Kokoro)".
+        // "United Kingdom Emma · female, Kokoro 1.0", from VoiceNames.label.
         Column {
             Text(voice.name.substringBefore(" · "), style = MaterialTheme.typography.titleSmall)
             val detail = voice.name.substringAfter(" · ", "")

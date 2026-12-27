@@ -109,10 +109,10 @@ class NeuralTtsEngineTest {
     @Test
     fun listsVoicesOfTheLanguageWithTheRightAccentFirst() = runTest {
         val engine = engine()
-        assertEquals(listOf("Dora", "Alex", "Santa"), engine.voices(Locale.forLanguageTag("es"), false).map { it.name.substringBefore(" ·") })
+        assertEquals(listOf("Spain Dora", "Spain Alex", "Spain Santa"), engine.voices(Locale.forLanguageTag("es"), false).map { it.name.substringBefore(" ·") })
         val british = engine.voices(Locale.UK, false)
         assertEquals(28, british.size)
-        assertTrue(british.first().name.startsWith("Alice"))
+        assertTrue(british.first().name.startsWith("United Kingdom Alice"))
         installed = emptyList()
         assertFalse(engine.setVoice(british.first().id))
     }

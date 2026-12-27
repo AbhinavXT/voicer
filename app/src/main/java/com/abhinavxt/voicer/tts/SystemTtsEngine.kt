@@ -51,6 +51,7 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
 
     override fun voices(language: Locale?, allowOnline: Boolean): List<VoiceInfo> {
         val usable = usable()
+        val names = names()
         if (usable.isEmpty() && language != null) return listOfNotNull(unnamedVoice(language))
         return usable
             .filter { language == null || sameLanguage(it.locale, language) }
@@ -62,7 +63,7 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
                     .thenByDescending { it.quality }
                     .thenBy { it.name }
             )
-            .map { VoiceInfo(it.name, displayName(it), it.locale, it.isNetworkConnectionRequired) }
+            .map { VoiceInfo(it.name, displayName(it, names), it.locale, it.isNetworkConnectionRequired) }
     }
 
     // Some engines throw or return null here.
@@ -137,13 +138,20 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
         }
     }
 
-    /** "United Kingdom · GBA (online)"; engines give voices only codes such as "en-gb-x-gba-network". */
-    private fun displayName(voice: Voice): String {
-        val place = voice.locale.displayCountry.ifBlank { voice.locale.displayLanguage }
-        val code = voice.name.substringAfter("-x-", "").takeWhile { it != '-' && it != '#' }
-        val label = code.uppercase(Locale.ROOT).ifBlank { voice.name }
-        return "$place · $label" + if (voice.isNetworkConnectionRequired) " (online)" else ""
+    /** By place, then code. From every voice listed, so that installing one does not rename the others. */
+    private fun names(): Map<String, Map<String, String>> =
+        listed().groupBy(::place).mapValues { (_, voices) -> VoiceNames.forCodes(voices.map(::code)) }
+
+    private fun displayName(voice: Voice, names: Map<String, Map<String, String>>): String {
+        val place = place(voice)
+        val name = names[place]?.get(code(voice)) ?: voice.name
+        return VoiceNames.label(place, name, "phone voice", "online".takeIf { voice.isNetworkConnectionRequired })
     }
+
+    private fun place(voice: Voice) = voice.locale.displayCountry.ifBlank { voice.locale.displayLanguage }
+
+    /** Google's "en-gb-x-gba-network" and "en-gb-x-gba-local" are the same speaker, online and offline. */
+    private fun code(voice: Voice) = voice.name.removeSuffix("-network").removeSuffix("-local")
 
     private companion object {
         const val LANGUAGE = "language:"

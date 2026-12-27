@@ -108,7 +108,7 @@ class VoiceStoreTest {
         // 54 and 103 speakers, five of them Japanese.
         assertEquals(49, kokoro.voices.size)
         assertEquals(103, model("kokoro-multi-lang-v1_1").voices.size)
-        assertEquals(53, kokoro.voices.single { it.label.startsWith("Santa · Spain") }.speaker)
+        assertEquals(53, kokoro.voices.single { it.label.startsWith("Spain Santa") }.speaker)
         assertTrue(voices.none { it.locale.country.isEmpty() })
     }
 

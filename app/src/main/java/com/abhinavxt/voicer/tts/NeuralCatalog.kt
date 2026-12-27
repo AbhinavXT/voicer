@@ -42,7 +42,7 @@ class NeuralVoice(
     val espeakLanguage: String = "",
 ) {
     val id = "$PREFIX${model.id}:$speaker"
-    val label = "$name · ${listOfNotNull(locale.displayCountry, gender).joinToString(", ")} ($source)"
+    val label = VoiceNames.label(locale.displayCountry, name, gender, source)
 
     companion object {
         const val PREFIX = "neural:"
@@ -96,19 +96,19 @@ object NeuralCatalog {
         piper("en_US-norman-medium", "Norman", 67, "male"),
         piper("en_US-kusal-medium", "Kusal", 67, "male"),
         piper("en_US-danny-low", "Danny", 67, "male"),
-        piper("en_US-hfc_female-medium", "HFC Female", 67, "female"),
-        piper("en_US-hfc_male-medium", "HFC Male", 67, "male"),
+        piper("en_US-hfc_female-medium", "HFC Female", 67, "female", unnamed = true),
+        piper("en_US-hfc_male-medium", "HFC Male", 67, "male", unnamed = true),
         piper("en_US-libritts_r-medium", "LibriTTS-R", 82, speakers = 904),
-        piper("en_US-ljspeech-medium", "LJSpeech", 67, "female"),
-        piper("en_US-ljspeech-high", "LJSpeech", 116, "female"),
+        piper("en_US-ljspeech-medium", "LJSpeech", 67, "female", unnamed = true),
+        piper("en_US-ljspeech-high", "LJSpeech", 116, "female", unnamed = true),
         piper("en_GB-alan-medium", "Alan", 67, "male"),
         piper("en_GB-alba-medium", "Alba", 67, "female"),
         piper("en_GB-aru-medium", "Aru", 80, speakers = 12),
         piper("en_GB-cori-high", "Cori", 116, "female"),
         piper("en_GB-jenny_dioco-medium", "Jenny", 67, "female"),
-        piper("en_GB-northern_english_male-medium", "Northern Male", 67, "male"),
+        piper("en_GB-northern_english_male-medium", "Northern Male", 67, "male", unnamed = true),
         piper("en_GB-semaine-medium", "Semaine", 80, speakers = 4),
-        piper("en_GB-southern_english_female-low", "Southern Female", 67, "female"),
+        piper("en_GB-southern_english_female-low", "Southern Female", 67, "female", unnamed = true),
         piper("hi_IN-priyamvada-medium", "Priyamvada", 67, "female"),
         piper("hi_IN-pratham-medium", "Pratham", 67, "male"),
         piper("hi_IN-rohan-medium", "Rohan", 67, "male"),
@@ -130,28 +130,35 @@ object NeuralCatalog {
         piper("nl_NL-miro-high", "Miro", 67, "male"),
         piper("pl_PL-gosia-medium", "Gosia", 67, "female"),
         piper("uk_UA-ukrainian_tts-medium", "Ukrainian TTS", 80, speakers = 3),
-        piper("sv_SE-nst-medium", "NST", 67),
+        piper("sv_SE-nst-medium", "NST", 67, unnamed = true),
         piper("tr_TR-fettah-medium", "Fettah", 67, "male"),
-        piper("vi_VN-vais1000-medium", "VAIS1000", 67),
+        piper("vi_VN-vais1000-medium", "VAIS1000", 67, unnamed = true),
         piper("ar_JO-kareem-medium", "Kareem", 67, "male"),
         piper("hu_HU-anna-medium", "Anna", 67, "female"),
         piper("cs_CZ-jirka-medium", "Jirka", 67, "male"),
         piper("fi_FI-harri-medium", "Harri", 67, "male"),
         piper("ro_RO-mihai-medium", "Mihai", 67, "male"),
-        piper("da_DK-talesyntese-medium", "Talesyntese", 67),
-        piper("no_NO-talesyntese-medium", "Talesyntese", 67),
+        piper("da_DK-talesyntese-medium", "Talesyntese", 67, unnamed = true),
+        piper("no_NO-talesyntese-medium", "Talesyntese", 67, unnamed = true),
         piper("ka_GE-natia-medium", "Natia", 67, "female"),
         piper("ne_NP-google-medium", "Google Nepali", 80, speakers = 18),
     )
 
-    private fun piper(code: String, name: String, megabytes: Int, gender: String? = null, speakers: Int = 1): NeuralModel {
+    /** [unnamed] when [name] is that of the recordings, not of the person heard. So it is with several [speakers]. */
+    private fun piper(
+        code: String, name: String, megabytes: Int, gender: String? = null, speakers: Int = 1, unnamed: Boolean = false,
+    ): NeuralModel {
         val locale = Locale.forLanguageTag(code.substringBefore('-').replace('_', '-'))
         val quality = code.substringAfterLast('-').replace("x_low", "very low")
         return NeuralModel(
             "vits-piper-$code", "Piper $name, $quality", NeuralModel.Family.PIPER, megabytes, "$code.onnx",
         ) { model ->
             List(minOf(speakers, MOST_SPEAKERS)) {
-                NeuralVoice(model, it, if (speakers == 1) name else "$name ${it + 1}", locale, gender, "Piper, $quality")
+                when {
+                    speakers > 1 -> NeuralVoice(model, it, VoiceNames.at(it), locale, gender)
+                    unnamed -> NeuralVoice(model, it, VoiceNames.forCodes(listOf(name)).getValue(name), locale, gender)
+                    else -> NeuralVoice(model, it, name, locale, gender, "Piper, $quality")
+                }
             }
         }
     }
@@ -159,7 +166,7 @@ object NeuralCatalog {
     private fun kitten(id: String, name: String, megabytes: Int) =
         NeuralModel(id, name, NeuralModel.Family.KITTEN, megabytes, "model.fp16.onnx") { model ->
             // Speakers alternate, starting with a male one.
-            List(8) { NeuralVoice(model, it, "Voice ${it + 1}", Locale.US, if (it % 2 == 0) "male" else "female") }
+            List(8) { NeuralVoice(model, it, VoiceNames.at(it), Locale.US, if (it % 2 == 0) "male" else "female") }
         }
 
     /**
@@ -169,7 +176,9 @@ object NeuralCatalog {
     private fun kokoro(id: String, name: String, megabytes: Int, codes: List<String>, several: Boolean = true) =
         NeuralModel(id, name, NeuralModel.Family.KOKORO, megabytes, "model.onnx") { model ->
             codes.mapIndexedNotNull { speaker, code ->
-                val called = code.substringAfter('_', "standard").replaceFirstChar { it.uppercase() }
+                val own = code.substringAfter('_', "standard").replaceFirstChar { it.uppercase() }
+                // Most of version 1.1's speakers have only a number.
+                val called = own.toIntOrNull()?.let { VoiceNames.at(it - 1) } ?: own
                 val gender = if (code[1] == 'f') "female" else "male"
                 fun voice(tag: String, vararg lexicons: String, espeak: String = "") = NeuralVoice(
                     model, speaker, called, Locale.forLanguageTag(tag), gender, name,
