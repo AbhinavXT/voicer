@@ -31,12 +31,21 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.voicer.browser.RememberedSite
 
 private val HEADLINE = "Any page on the web, read aloud.".split(" ")
 
 /** [greeted] is true once the headline has been read out, so that it is not on every new tab. */
 @Composable
-fun StartPage(greeted: Boolean, onGreeted: () -> Unit, onSearch: () -> Unit, onVoice: () -> Unit) {
+fun StartPage(
+    greeted: Boolean,
+    onGreeted: () -> Unit,
+    remembered: List<RememberedSite>,
+    onOpen: (String) -> Unit,
+    onForget: (String) -> Unit,
+    onSearch: () -> Unit,
+    onVoice: () -> Unit,
+) {
     val word = remember { Animatable(if (greeted) HEADLINE.lastIndex.toFloat() else 0f) }
     LaunchedEffect(Unit) {
         // An animation rather than a timer: it obeys the phone's "remove animations" setting.
@@ -62,13 +71,15 @@ fun StartPage(greeted: Boolean, onGreeted: () -> Unit, onSearch: () -> Unit, onV
                 }
                 TextButton(onVoice, Modifier.heightIn(min = 48.dp)) { Text("Choose a voice") }
             }
+            if (remembered.isNotEmpty()) ContinueList(remembered, onOpen, onForget)
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
                     Icons.Default.Lock, null, Modifier.padding(top = 2.dp).size(16.dp),
                     MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Always private. No history, cookies or cache are kept once you close Voicer.",
+                    if (remembered.isEmpty()) "Always private. No history, cookies or cache are kept once you close Voicer."
+                    else "Only the sites above are remembered, encrypted on this phone. Nothing else is kept once you close Voicer.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

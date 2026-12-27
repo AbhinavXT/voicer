@@ -1,15 +1,16 @@
 {
   "manifest_version": 2,
   "name": "Voicer page reader",
-  "version": "1.0",
+  "version": "1.1",
   "browser_specific_settings": { "gecko": { "id": "reader@voicer" } },
-  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "<all_urls>"],
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "cookies", "publicSuffix", "<all_urls>"],
+  "background": { "scripts": ["remember.js"] },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
       "run_at": "document_idle",
       "css": ["reader.css"],
-      "js": ["extract.js", "content.js"]
+      "js": ["extract.js", "place.js", "content.js"]
     }
   ]
 }

@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         app.browser.prompts = null
         // Closed for good, and nothing is being read: the private session is over.
-        if (isFinishing && !app.player.state.value.active) app.browser.clearEverything()
+        if (isFinishing && !app.player.state.value.active) app.browser.closeEverything()
         super.onDestroy()
     }
 }

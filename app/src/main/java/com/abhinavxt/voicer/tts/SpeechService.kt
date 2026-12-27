@@ -153,7 +153,7 @@ class SpeechService : Service() {
     }
 
     /** Swiping the app away ends the private session, speech included. */
-    override fun onTaskRemoved(rootIntent: Intent?) = app.browser.clearEverything()
+    override fun onTaskRemoved(rootIntent: Intent?) = app.browser.closeEverything()
 
     override fun onDestroy() {
         scope.cancel()

@@ -43,6 +43,10 @@ class PageConnection(val docId: String, var port: WebExtension.Port?) : PageLink
         put("scroll", scroll)
     }
 
+    /** Asks for word of the page's place and storage from now on; [scroll] is where to go on, 0 for the top. */
+    fun keepPlace(scroll: Int) = send("keepPlace") { put("scroll", scroll) }
+    fun dropPlace() = send("dropPlace")
+
     override fun clearHighlight() = send("clear")
 
     fun onMessage(message: JSONObject) {

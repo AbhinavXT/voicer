@@ -40,7 +40,7 @@ import com.abhinavxt.voicer.browser.Tab
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TabsSheet(browser: Browser, beingRead: Tab?, onClose: () -> Unit) {
+fun TabsSheet(browser: Browser, beingRead: Tab?, onClear: () -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Row(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 12.dp),
@@ -74,7 +74,7 @@ fun TabsSheet(browser: Browser, beingRead: Tab?, onClose: () -> Unit) {
             }
         }
         TextButton(
-            onClick = { browser.clearEverything(); onClose() },
+            onClick = { onClose(); onClear() },
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
         ) {

@@ -62,5 +62,7 @@ dependencies {
     implementation(libs.commons.compress)
 
     testImplementation(libs.junit)
+    // Android's own copy is only a stub in unit tests.
+    testImplementation(libs.json)
     testImplementation(libs.coroutines.test)
 }

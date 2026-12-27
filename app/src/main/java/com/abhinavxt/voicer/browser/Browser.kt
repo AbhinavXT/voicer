@@ -9,6 +9,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.abhinavxt.voicer.tts.SpeechPlayer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
@@ -24,9 +29,16 @@ import org.mozilla.geckoview.WebResponse
 
 /**
  * The tabs and the engine behind them. Every tab is a Gecko private session: cookies, cache and site storage
- * stay in memory (see [MemoryOnly]) and go when the last one closes. Main thread only.
+ * stay in memory (see [MemoryOnly]) and go when the last one closes. Only for [remembered] sites is a copy kept,
+ * encrypted, and put back when tabs are next opened. Main thread only.
  */
-class Browser(context: Context, private val player: SpeechPlayer, private val notify: (String) -> Unit) {
+class Browser(
+    context: Context,
+    private val player: SpeechPlayer,
+    val remembered: RememberedSites,
+    private val scope: CoroutineScope,
+    private val notify: (String) -> Unit,
+) {
 
     init {
         MemoryOnly.removeLeftovers(context)
@@ -69,8 +81,16 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
     private var nextId = 1
     private var reader: WebExtension? = null
 
-    /** Pages wait for the page script, which only enters documents that load after it is installed. */
+    /**
+     * Pages wait for the page script, which only enters documents that load after it is installed, and for the
+     * remembered sites' data, which they may look for at once.
+     */
     private var ready = false
+    private val installed = CompletableDeferred<Unit>()
+    private val keeper = SiteKeeper(remembered, scope)
+    private var beginning: Job? = null
+    /** Data of an ended session on its way out: a new one's must not go with it. */
+    private var clearing: CompletableDeferred<Unit>? = null
     private val pending = mutableMapOf<Tab, String>()
 
     init {
@@ -80,14 +100,32 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
             .accept(
                 { extension ->
                     reader = extension
+                    extension!!.setMessageDelegate(keeper, "remember")
                     tabs.forEach(::listen)
-                    openPending()
+                    installed.complete(Unit)
                 },
                 {
                     notify("Reading aloud is unavailable: the page reader did not start")
-                    openPending()
+                    installed.complete(Unit)
                 }
             )
+    }
+
+    /** The first tab has opened a private session. */
+    private fun beginSession() {
+        beginning = scope.launch {
+            installed.await()
+            withTimeoutOrNull(5_000) { clearing?.await() }
+            if (reader != null) keeper.begin()
+            openPending()
+        }
+    }
+
+    /** The last tab is about to close, and the session with it. */
+    private fun endSession() {
+        beginning?.cancel()
+        keeper.end()
+        ready = false
     }
 
     private fun openPending() {
@@ -102,6 +140,7 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
     fun newTab(url: String? = null): Tab {
         val tab = createTab(null)
         tab.session.open(runtime)
+        if (tabs.size == 1) beginSession()
         select(tab)
         if (url != null) load(url, tab)
         return tab
@@ -139,12 +178,15 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
         if (at < 0) return
         tabs.removeAt(at)
         pending.remove(tab)
+        val last = tabs.isEmpty()
+        if (last) endSession()
         tab.page?.onDisconnect()
         if (tab === current) {
             current = null
             (tab.openedBy?.takeIf { it in tabs } ?: tabs.getOrNull(at) ?: tabs.lastOrNull())?.let(::select)
         }
         tab.session.close()
+        if (last) wipe()
     }
 
     fun load(url: String, tab: Tab? = current) {
@@ -168,20 +210,58 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
     val canGoBack: Boolean
         get() = current?.let { it.fullScreen || it.canGoBack || it.openedBy in tabs } == true
 
-    /** Ends the private session: speech, tabs, cookies, cache, everything. */
-    fun clearEverything() {
+    /** Ends the private session: speech, tabs, cookies, cache. Only the copy of remembered sites stays. */
+    fun closeEverything() {
         player.stop()
         reading = null
         pending.clear()
         current = null
+        endSession()
         val closing = tabs.toList()
         tabs.clear()
         closing.forEach {
             it.page?.onDisconnect()
             it.session.close()
         }
-        runtime.storageController.clearData(StorageController.ClearFlags.ALL)
+        wipe()
     }
+
+    private fun wipe() {
+        val done = CompletableDeferred<Unit>().also { clearing = it }
+        runtime.storageController.clearData(StorageController.ClearFlags.ALL)
+            .accept({ done.complete(Unit) }, { done.complete(Unit) })
+    }
+
+    /** As [closeEverything], and forgets the remembered sites too. */
+    fun clearEverything() {
+        closeEverything()
+        remembered.clear()
+    }
+
+    // Remembered sites
+
+    /** The name [tab]'s site would be remembered by; null if it has none. */
+    suspend fun siteName(tab: Tab): String? = hostOf(tab.url)?.let { remembered.siteFor(it)?.name ?: keeper.siteOf(it) }
+
+    fun rememberedSite(tab: Tab): RememberedSite? = hostOf(tab.url)?.let(remembered::siteFor)
+
+    fun remember(name: String) {
+        if (!keeper.active) return notify("This site cannot be remembered right now. Close all tabs and try again.")
+        scope.launch { keeper.remember(name) }
+        eachPageOf(name) { it.keepPlace(0) }
+    }
+
+    fun forget(name: String) {
+        eachPageOf(name) { it.dropPlace() }
+        scope.launch { keeper.forget(name) }
+    }
+
+    private fun eachPageOf(name: String, action: (PageConnection) -> Unit) = tabs
+        .filter { hostOf(it.url)?.let(RememberedSite(name)::covers) == true }
+        .forEach { it.page?.let(action) }
+
+    private fun hostOf(url: String): String? =
+        Uri.parse(url).takeIf { it.scheme == "http" || it.scheme == "https" }?.host?.lowercase()?.ifBlank { null }
 
     // Reading aloud
 
@@ -212,9 +292,13 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
 
         override fun onPortMessage(message: Any, port: WebExtension.Port) {
             if (message !is JSONObject) return
-            if (message.optString("type") != "hello") {
-                connection?.onMessage(message)
-                return
+            when (message.optString("type")) {
+                "hello" -> Unit
+                "place" -> return keep(message, port)
+                else -> {
+                    connection?.onMessage(message)
+                    return
+                }
             }
             val docId = message.optString("docId")
             // The page being read, restored by Back, picks its highlighting up again.
@@ -222,6 +306,18 @@ class Browser(context: Context, private val player: SpeechPlayer, private val no
             val page = known?.also { it.port = port } ?: PageConnection(docId, port)
             connection = page
             tab.page = page
+            val site = hostOf(port.sender.url)?.let(remembered::siteFor) ?: return
+            // The address with its #part, which the sender's lacks, is known to the tab only.
+            if (keeper.active) page.keepPlace(site.places.lastOrNull { it.url == tab.url }?.scroll ?: 0)
+        }
+
+        private fun keep(message: JSONObject, port: WebExtension.Port) {
+            val site = hostOf(port.sender.url)?.let(remembered::siteFor)?.takeIf { keeper.active } ?: return
+            val url = message.getString("url")
+            if (hostOf(url)?.let(site::covers) != true) return
+            val scroll = if (message.has("scroll")) message.getInt("scroll") else null
+            remembered.setPlace(site.name, url, message.optString("title"), scroll)
+            message.optJSONObject("storage")?.let { remembered.setStorage(site.name, message.getString("origin"), it) }
         }
 
         override fun onDisconnect(port: WebExtension.Port) {

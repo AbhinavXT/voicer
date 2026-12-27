@@ -27,6 +27,8 @@
       case "more": more(message); break;
       case "highlight": highlight(message); break;
       case "clear": clear(); break;
+      case "keepPlace": VoicerPlace.start(reply, message.scroll); break;
+      case "dropPlace": VoicerPlace.stop(); break;
     }
   }
 

@@ -58,6 +58,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +96,7 @@ import com.abhinavxt.voicer.browser.PageConnection.From
 import com.abhinavxt.voicer.browser.Tab
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.VoiceStore
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -112,10 +114,15 @@ fun BrowserScreen(
     var showVoice by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var greeted by rememberSaveable { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<Asking?>(null) }
+    val scope = rememberCoroutineScope()
     val fullScreen = tab?.fullScreen == true
     // Tablets, and phones on their side, have room for everything in one row at the top.
     val wide = LocalWindowInfo.current.containerDpSize.width >= 600.dp
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+    // Nothing is lost that was not going to be, unless sites are remembered.
+    val onClear = { if (browser.remembered.all.isEmpty()) browser.clearEverything() else asking = Asking.ClearAll }
 
     HideSystemBars(fullScreen)
     BackHandler(enabled = browser.canGoBack) { browser.back() }
@@ -131,6 +138,12 @@ fun BrowserScreen(
             onListen = onListen,
             onTabs = { showTabs = true },
             onVoice = { showVoice = true },
+            onRemember = {
+                val known = tab?.let(browser::rememberedSite)
+                if (known != null) asking = Asking.Forget(known.name)
+                else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it) } }
+            },
+            onClear = onClear,
         )
     }
 
@@ -149,7 +162,11 @@ fun BrowserScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (tab == null || tab.url.isBlank()) {
-                    StartPage(greeted, { greeted = true }, onSearch = { editing = true }, onVoice = { showVoice = true })
+                    StartPage(
+                        greeted, { greeted = true }, browser.remembered.all,
+                        onOpen = { browser.load(it) }, onForget = { asking = Asking.Forget(it) },
+                        onSearch = { editing = true }, onVoice = { showVoice = true },
+                    )
                 } else {
                     Page(tab, selection)
                 }
@@ -183,7 +200,16 @@ fun BrowserScreen(
         }
     }
 
-    if (showTabs) TabsSheet(browser, browser.readingTab.takeIf { speech.active }) { showTabs = false }
+    if (showTabs) TabsSheet(browser, browser.readingTab.takeIf { speech.active }, onClear) { showTabs = false }
+    asking?.let { question ->
+        AskDialog(question, onDismiss = { asking = null }) {
+            when (question) {
+                is Asking.Remember -> browser.remember(question.site)
+                is Asking.Forget -> browser.forget(question.site)
+                Asking.ClearAll -> browser.clearEverything()
+            }
+        }
+    }
     if (showVoice) VoiceSheet(player, voices) { showVoice = false }
 }
 
@@ -216,6 +242,8 @@ private fun Actions(
     onListen: (From) -> Unit,
     onTabs: () -> Unit,
     onVoice: () -> Unit,
+    onRemember: () -> Unit,
+    onClear: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     IconButton(onClick = { browser.back() }, enabled = browser.canGoBack) {
@@ -267,8 +295,13 @@ private fun Actions(
             item("New tab") { browser.newTab() }
             item("Listen from the top", canListen) { onListen(From.TOP) }
             item("Voice settings", action = onVoice)
+            val known = tab?.let(browser::rememberedSite) != null
+            item(
+                if (known) "Forget this site" else "Remember this site",
+                enabled = known || tab?.url.orEmpty().startsWith("http"), action = onRemember,
+            )
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            item("Clear everything", danger = true) { browser.clearEverything() }
+            item("Clear everything", danger = true) { onClear() }
         }
     }
 }

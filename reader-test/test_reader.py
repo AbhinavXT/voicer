@@ -49,6 +49,8 @@ def extension():
     shutil.copytree(SOURCE, out)
     manifest = json.loads((out / "manifest.json").read_text())
     manifest["permissions"] = ["<all_urls>"]
+    # It has no page to be tested through, and needs the app.
+    del manifest["background"]
     (out / "manifest.json").write_text(json.dumps(manifest))
     script = (out / "content.js").read_text()
     call = 'browser.runtime.connectNative("browser")'
@@ -103,6 +105,7 @@ def main():
         plain(driver, base)
         chapter(driver, base)
         late(driver, base)
+        place(driver, base)
     finally:
         driver.quit()
     print("reader: all checks passed")
@@ -191,6 +194,30 @@ def late(driver, base):
     assert page.painted()["voicer-sentence"] == "Paragraph 2", page.painted()
     got = page.ask(2, type="more")
     assert [(b["id"], b["text"][:11]) for b in got["blocks"]] == [(5, "Paragraph 4")], got
+
+
+def place(driver, base):
+    """A page says nothing of itself until asked, then goes to its place and tells of later ones."""
+    url = base + "/chapter.html"
+    page = Page(driver, url)
+    driver.execute_script("localStorage.setItem('progress', '7'); scrollTo(0, 100)")
+    time.sleep(0.5)
+    assert page.wait(lambda m: True)["type"] == "hello"
+
+    page = Page(driver, url)
+    page.send(type="keepPlace", scroll=400)
+    told = page.wait(lambda m: m["type"] == "place")
+    assert told["url"] == url and told["storage"] == {"progress": "7"} and "scroll" not in told, told
+    WebDriverWait(driver, 5).until(lambda d: d.execute_script("return scrollY") == 400)
+    time.sleep(0.5)
+    driver.execute_script("scrollTo(0, 500)")
+    told = page.wait(lambda m: m["type"] == "place" and m.get("scroll"))
+    assert told["scroll"] == 500 and "storage" not in told, told
+
+    page.send(type="dropPlace")
+    driver.execute_script("scrollTo(0, 100)")
+    time.sleep(3.5)
+    assert page.wait(lambda m: True)["scroll"] == 500
 
 
 main()
