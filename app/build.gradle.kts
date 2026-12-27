@@ -34,6 +34,8 @@ android {
     // Compressed libraries: a third of the download, for a slower install.
     packaging {
         jniLibs.useLegacyPackaging = true
+        // Sherpa-ONNX's interfaces for C and C++ programs.
+        jniLibs.excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
     }
 
     buildFeatures {
@@ -56,6 +58,8 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.icons)
     implementation(libs.coroutines.android)
+    implementation(variantOf(libs.sherpa.onnx) { artifactType("aar") })
+    implementation(libs.commons.compress)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

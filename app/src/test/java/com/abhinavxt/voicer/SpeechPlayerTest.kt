@@ -42,6 +42,10 @@ class SpeechPlayerTest {
             spoken += text
             this.listener = listener
         }
+        var next = emptyList<String>()
+        override fun upcoming(texts: List<String>, speed: Float) {
+            next = texts
+        }
         override fun stop() {
             listener = null
         }
@@ -95,6 +99,15 @@ class SpeechPlayerTest {
         val player = player()
         player.play(player.begin(), text("One.", "Two. Three.", block = 1, offset = 6), page)
         assertEquals(listOf("Three."), engine.spoken)
+    }
+
+    @Test
+    fun tellsTheEngineWhatComesNext() = runTest {
+        val player = player()
+        player.play(player.begin(), text("One. Two. Three. Four. Five."), page)
+        assertEquals(listOf("Two.", "Three.", "Four."), engine.next)
+        repeat(4) { engine.finish() }
+        assertEquals(emptyList<String>(), engine.next)
     }
 
     @Test

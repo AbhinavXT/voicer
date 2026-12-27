@@ -153,5 +153,8 @@ class SystemTtsEngine(private val context: Context) : TtsEngine {
 /** Compares languages whether an engine writes them as "en" or "eng". */
 internal fun sameLanguage(a: Locale, b: Locale): Boolean = iso3(a) == iso3(b)
 
-private fun iso3(locale: Locale): String =
-    runCatching { locale.isO3Language }.getOrDefault(locale.language).lowercase(Locale.ROOT)
+private fun iso3(locale: Locale): String {
+    val code = runCatching { locale.isO3Language }.getOrDefault(locale.language).lowercase(Locale.ROOT)
+    // Pages call Norwegian "no" or, more exactly, Bokmål.
+    return if (code == "nob") "nor" else code
+}

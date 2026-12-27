@@ -8,6 +8,8 @@ An Android browser that is always private and reads web pages aloud.
 - **Reads any page.** Tap the headphones to listen from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
+- **Neural voices.** Kokoro, Kitten and Piper voices in 24 languages, downloaded under Voice settings and run on the
+  phone. They mark the sentence being read, but not each word.
 - **Offline voices by default.** Online voices send the page's text to their provider, so they are opt-in.
 
 ## Build
@@ -31,8 +33,12 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 | Finding, marking and following text in the page | `app/src/main/assets/reader` (a bundled WebExtension) |
 | Tabs, private sessions, link to the page script | `browser/` |
 | Sentence queue, engines, media controls | `tts/` |
+| Neural voices: list, downloads, synthesis | `tts/NeuralCatalog.kt`, `VoiceStore.kt`, `SherpaSynthesizer.kt` |
 | Keeping Gecko off the disk | `browser/MemoryOnly.kt` |
 | Screens | `ui/` |
 
 `SpeechPlayer` holds the page's whole text, so reading does not depend on the page staying open. A new voice
 engine only has to implement `TtsEngine`.
+
+Neural voices run on [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx) and come from its GitHub releases. Each
+has its own licence, in its archive or on its model page. To add one, list it in `NeuralCatalog`.

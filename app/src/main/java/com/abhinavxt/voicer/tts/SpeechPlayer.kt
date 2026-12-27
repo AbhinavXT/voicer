@@ -109,7 +109,7 @@ class SpeechPlayer(
             fail(
                 if (!settings.allowOnline && engine.voices(language, true).isNotEmpty())
                     "Only online voices are available for $name. Allow them in Voice settings, or install an offline one."
-                else "No $name voice is installed. Add one in the phone's text-to-speech settings."
+                else "No $name voice is installed. Download one in Voice settings, or add one in the phone's settings."
             )
             return false
         }
@@ -143,6 +143,8 @@ class SpeechPlayer(
                 onProblem(message)
             }
         })
+        if (now != session || _state.value.status != SpeechStatus.PLAYING) return
+        engine.upcoming(sentences.drop(index + 1).take(LOOK_AHEAD).map { it.spoken }, settings.speed)
     }
 
     private fun next() {
@@ -182,8 +184,10 @@ class SpeechPlayer(
             if (now != session || _state.value.status != SpeechStatus.PAUSED) return@prepare
             if (error != null) return@prepare onProblem(error)
             val voice = _state.value.voice
-            if (voice != null) engine.setVoice(voice.id)
-            speak()
+            // The voice may have been removed while paused.
+            if ((voice != null && engine.setVoice(voice.id)) || chooseVoice(_state.value.language ?: Locale.getDefault())) {
+                speak()
+            }
         }
     }
 
@@ -269,5 +273,10 @@ class SpeechPlayer(
             pause()
             _state.value = _state.value.copy(sleepMinutes = 0)
         }
+    }
+
+    private companion object {
+        /** Short sentences are read faster than a slow phone makes the next one. */
+        const val LOOK_AHEAD = 3
     }
 }

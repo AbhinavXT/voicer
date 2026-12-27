@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) open(intent)
         setContent {
             VoicerTheme {
-                BrowserScreen(app.browser, app.player, selection, ::listen)
+                BrowserScreen(app.browser, app.player, app.voices, selection, ::listen)
             }
         }
     }

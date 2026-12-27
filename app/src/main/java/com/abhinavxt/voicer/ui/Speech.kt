@@ -27,6 +27,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +48,7 @@ import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechState
 import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.VoiceInfo
+import com.abhinavxt.voicer.tts.VoiceStore
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -103,7 +105,7 @@ fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
+fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
     val speech by player.state.collectAsState()
     val settings = player.settings
     var speed by remember { mutableFloatStateOf(settings.speed) }
@@ -116,7 +118,10 @@ fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
         mutableStateOf(speech.voice?.id ?: settings.voiceFor(language.language))
     }
 
-    LaunchedEffect(online, language) { player.prepareVoices { voices = player.voices() } }
+    val installed by store.installed.collectAsState()
+    var showDownloads by remember { mutableStateOf(false) }
+
+    LaunchedEffect(online, language, installed) { player.prepareVoices { voices = player.voices() } }
 
     // Fully open at once, or the voice list would start out of sight.
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -129,7 +134,7 @@ fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
             Slider(
                 pitch, { pitch = tenth(it) }, valueRange = 0.5f..2f, onValueChangeFinished = { player.setPitch(pitch) },
             )
-            Toggle("Mark each word as it is read", null, words) { words = it; settings.highlightWords = it }
+            Toggle("Mark each word as it is read", "Neural voices mark only the sentence", words) { words = it; settings.highlightWords = it }
             Toggle("Allow online voices", "They send the page's text to the voice's provider", online) {
                 settings.allowOnline = it
                 online = it
@@ -150,7 +155,13 @@ fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
                     }
                 }
             }
-            Text("${language.displayLanguage} voices", style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${language.displayLanguage} voices", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                TextButton(onClick = { showDownloads = true }) { Text("Get neural voices") }
+            }
         }
         LazyColumn(Modifier.heightIn(max = 320.dp).padding(horizontal = 12.dp)) {
             if (voices.isEmpty()) item {
@@ -168,6 +179,7 @@ fun VoiceSheet(player: SpeechPlayer, onClose: () -> Unit) {
             }
         }
     }
+    if (showDownloads) NeuralVoicesSheet(store, language) { showDownloads = false }
 }
 
 @Composable

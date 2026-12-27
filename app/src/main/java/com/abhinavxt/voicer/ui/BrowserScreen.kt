@@ -75,6 +75,7 @@ import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.PageConnection.From
 import com.abhinavxt.voicer.browser.Tab
 import com.abhinavxt.voicer.tts.SpeechPlayer
+import com.abhinavxt.voicer.tts.VoiceStore
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -82,6 +83,7 @@ import org.mozilla.geckoview.GeckoView
 fun BrowserScreen(
     browser: Browser,
     player: SpeechPlayer,
+    voices: VoiceStore,
     selection: GeckoSession.SelectionActionDelegate,
     onListen: (From) -> Unit,
 ) {
@@ -123,7 +125,7 @@ fun BrowserScreen(
     }
 
     if (showTabs) TabsSheet(browser) { showTabs = false }
-    if (showVoice) VoiceSheet(player) { showVoice = false }
+    if (showVoice) VoiceSheet(player, voices) { showVoice = false }
 }
 
 @Composable

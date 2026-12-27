@@ -28,6 +28,9 @@ interface TtsEngine {
 
     fun speak(text: String, speed: Float, pitch: Float, listener: Listener)
 
+    /** The sentences that follow the one just given to [speak], for engines that need time to make speech. */
+    fun upcoming(texts: List<String>, speed: Float) = Unit
+
     fun stop()
 
     interface Listener {
