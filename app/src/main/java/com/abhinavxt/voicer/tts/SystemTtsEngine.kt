@@ -1,0 +1,136 @@
+package com.abhinavxt.voicer.tts
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import java.util.Locale
+
+/** The phone's own text-to-speech engine. */
+class SystemTtsEngine(private val context: Context) : TtsEngine {
+
+    private val main = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private val waiting = mutableListOf<(String?) -> Unit>()
+
+    private var utterance = 0L
+    private var listener: TtsEngine.Listener? = null
+
+    override fun prepare(onReady: (error: String?) -> Unit) {
+        if (ready) return onReady(null)
+        waiting += onReady
+        if (tts != null) return
+        tts = TextToSpeech(context) { status ->
+            // Posted, because some engines call back before the constructor has returned.
+            main.post { onInit(status) }
+        }
+    }
+
+    private fun onInit(status: Int) {
+        val engine = tts
+        if (status == TextToSpeech.SUCCESS && engine != null) {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            engine.setOnUtteranceProgressListener(progress)
+            ready = true
+        } else {
+            engine?.shutdown()
+            tts = null
+        }
+        val error = if (ready) null else "No text-to-speech engine is available. Install one in the phone's settings."
+        waiting.toList().also { waiting.clear() }.forEach { it(error) }
+    }
+
+    override fun voices(language: Locale?, allowOnline: Boolean): List<VoiceInfo> =
+        installed()
+            .filter { language == null || sameLanguage(it.locale, language) }
+            .filter { allowOnline || !it.isNetworkConnectionRequired }
+            .sortedWith(
+                compareByDescending<Voice> { language != null && it.locale.country.equals(language.country, true) }
+                    .thenByDescending { it.locale.country.equals(Locale.getDefault().country, true) }
+                    .thenBy { it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
+            .map { VoiceInfo(it.name, displayName(it), it.locale, it.isNetworkConnectionRequired) }
+
+    // Some engines throw or return null here.
+    private fun installed(): List<Voice> =
+        runCatching { tts?.voices }.getOrNull().orEmpty().filterNotNull()
+            .filter { TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+
+    override fun setVoice(id: String): Boolean {
+        val voice = installed().firstOrNull { it.name == id } ?: return false
+        return tts?.setVoice(voice) == TextToSpeech.SUCCESS
+    }
+
+    override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) {
+        val engine = tts ?: return listener.onError("Text-to-speech is not running")
+        this.listener = listener
+        val id = ++utterance
+        engine.setSpeechRate(speed)
+        engine.setPitch(pitch)
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id.toString()) != TextToSpeech.SUCCESS) {
+            // The engine may have died; a new one is started by the next prepare().
+            engine.shutdown()
+            tts = null
+            ready = false
+            main.post { deliver(id.toString()) { it.onError("The text-to-speech engine stopped") } }
+        }
+    }
+
+    override fun stop() {
+        utterance++
+        listener = null
+        tts?.stop()
+    }
+
+    private fun deliver(id: String?, call: (TtsEngine.Listener) -> Unit) {
+        if (id == utterance.toString()) listener?.let(call)
+    }
+
+    private val progress = object : UtteranceProgressListener() {
+        private fun post(id: String?, call: (TtsEngine.Listener) -> Unit) {
+            main.post { deliver(id, call) }
+        }
+
+        override fun onStart(id: String?) = post(id) { it.onStart() }
+        override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) = post(id) { it.onWord(start, end) }
+        override fun onDone(id: String?) = post(id) { it.onDone() }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(id: String?) = onError(id, TextToSpeech.ERROR)
+        override fun onError(id: String?, code: Int) = post(id) {
+            it.onError(
+                when (code) {
+                    TextToSpeech.ERROR_NETWORK, TextToSpeech.ERROR_NETWORK_TIMEOUT ->
+                        "This voice needs a network connection"
+                    TextToSpeech.ERROR_NOT_INSTALLED_YET -> "This voice is still being installed"
+                    else -> "The text-to-speech engine reported an error ($code)"
+                }
+            )
+        }
+    }
+
+    /** "United Kingdom · GBA (online)"; engines give voices only codes such as "en-gb-x-gba-network". */
+    private fun displayName(voice: Voice): String {
+        val place = voice.locale.displayCountry.ifBlank { voice.locale.displayLanguage }
+        val code = voice.name.substringAfter("-x-", "").takeWhile { it != '-' && it != '#' }
+        val label = code.uppercase(Locale.ROOT).ifBlank { voice.name }
+        return "$place · $label" + if (voice.isNetworkConnectionRequired) " (online)" else ""
+    }
+}
+
+/** Compares languages whether an engine writes them as "en" or "eng". */
+internal fun sameLanguage(a: Locale, b: Locale): Boolean = iso3(a) == iso3(b)
+
+private fun iso3(locale: Locale): String =
+    runCatching { locale.isO3Language }.getOrDefault(locale.language).lowercase(Locale.ROOT)

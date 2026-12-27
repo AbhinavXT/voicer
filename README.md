@@ -1,0 +1,36 @@
+# Voicer
+
+An Android browser that is always private and reads web pages aloud.
+
+- **Private, always.** Every tab is a Gecko private session. Cookies, cache and site storage stay in memory and
+  are gone when the tabs close. There is no history, and screenshots are blocked.
+- **Reads any page.** Tap the headphones to listen from what is on screen, or select text and choose
+  "Listen from here". The sentence and word being read are marked on the page.
+- **Keeps reading** while you browse other pages or lock the phone, until you stop it.
+- **Offline voices by default.** Online voices send the page's text to their provider, so they are opt-in.
+
+## Build
+
+Needs JDK 17 or later and the Android SDK.
+
+    ./gradlew :app:assembleDebug
+
+makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all current phones use `arm64-v8a`.
+
+## Test
+
+    ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+`reader-test/test_reader.py` runs the page reader in desktop Firefox; its first lines say how.
+
+## How it fits together
+
+| Part | Where |
+|---|---|
+| Finding, marking and following text in the page | `app/src/main/assets/reader` (a bundled WebExtension) |
+| Tabs, private sessions, link to the page script | `browser/` |
+| Sentence queue, engines, media controls | `tts/` |
+| Screens | `ui/` |
+
+`SpeechPlayer` holds the page's whole text, so reading does not depend on the page staying open. A new voice
+engine only has to implement `TtsEngine`.
