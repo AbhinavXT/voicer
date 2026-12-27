@@ -3,6 +3,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The only place to change for a release. Its tag is the same with a "v" before it.
+val version = "0.1.0"
+
+/** Where the key for releases is; .github/workflows/release.yml sets this and the passwords. Without it they are unsigned. */
+val keystore: String? = System.getenv("KEYSTORE_FILE")
+
 android {
     namespace = "com.abhinavxt.voicer"
     compileSdk {
@@ -13,8 +19,19 @@ android {
         applicationId = "com.abhinavxt.voicer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // Android installs an update only over a lower number: 1.2.3 is 10203.
+        versionCode = version.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
+        versionName = version
+    }
+
+    if (keystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
+        }
+        buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("release") }
     }
 
     // One APK per processor type: GeckoView is large, and a phone needs only its own.

@@ -71,6 +71,15 @@ Needs JDK 17 or later and the Android SDK.
 
 makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all current phones use `arm64-v8a`.
 
+## Release
+
+1. Change `version` in `app/build.gradle.kts`, and merge that into `main`.
+2. Tag it and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+
+`.github/workflows/release.yml` then runs the tests and puts signed APKs on a GitHub release. To try the signing without
+releasing, start it by hand under Actions: the APKs are then attached to the run. It needs these secrets: `KEYSTORE_BASE64`,
+`KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`.
+
 ## Test
 
     ./gradlew :app:testDebugUnitTest :app:lintDebug
