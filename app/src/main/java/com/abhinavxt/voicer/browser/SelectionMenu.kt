@@ -7,6 +7,9 @@ import org.mozilla.geckoview.BasicSelectionActionDelegate
 /** The usual copy and paste menu, plus "Listen from here". */
 class SelectionMenu(activity: Activity, private val onListen: () -> Unit) : BasicSelectionActionDelegate(activity) {
 
+    /** Whether text is selected, and a finger may be dragging its ends. */
+    val showing get() = mSelection != null
+
     override fun getAllActions(): Array<String> = arrayOf(LISTEN) + super.getAllActions()
 
     override fun isActionAvailable(id: String): Boolean =

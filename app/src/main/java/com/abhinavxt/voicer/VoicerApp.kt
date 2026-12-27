@@ -5,6 +5,7 @@ import android.widget.Toast
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.RememberedSites
 import com.abhinavxt.voicer.browser.SealedFile
+import com.abhinavxt.voicer.gesture.Gestures
 import com.abhinavxt.voicer.tts.CombinedTtsEngine
 import com.abhinavxt.voicer.tts.NeuralTtsEngine
 import com.abhinavxt.voicer.tts.SherpaSynthesizer
@@ -49,6 +50,9 @@ class VoicerApp : Application() {
         )
         Browser(this, player, kept, scope, ::say)
     }
+
+    val gestures by lazy { Gestures(getSharedPreferences("gestures", MODE_PRIVATE)) }
+    val lock by lazy { AppLock(this) }
 
     private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }

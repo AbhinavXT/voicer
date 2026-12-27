@@ -245,10 +245,12 @@ class Browser(
 
     fun rememberedSite(tab: Tab): RememberedSite? = hostOf(tab.url)?.let(remembered::siteFor)
 
-    fun remember(name: String) {
+    /** Remembers a site, or changes what is kept of it. */
+    fun remember(name: String, keeps: Set<Keep>) {
         if (!keeper.active) return notify("This site cannot be remembered right now. Close all tabs and try again.")
-        scope.launch { keeper.remember(name) }
-        eachPageOf(name) { it.keepPlace(0) }
+        scope.launch { keeper.remember(name, keeps) }
+        // Started anew, pages tell all they have, and not only what has changed since.
+        eachPageOf(name) { it.dropPlace(); it.keepPlace(0) }
     }
 
     fun forget(name: String) {
@@ -262,6 +264,12 @@ class Browser(
 
     private fun hostOf(url: String): String? =
         Uri.parse(url).takeIf { it.scheme == "http" || it.scheme == "https" }?.host?.lowercase()?.ifBlank { null }
+
+    /** The tab [by] places after the current one, going round. */
+    fun step(by: Int) {
+        val at = tabs.indexOf(current ?: return)
+        if (at >= 0) select(tabs[(at + by).mod(tabs.size)])
+    }
 
     // Reading aloud
 

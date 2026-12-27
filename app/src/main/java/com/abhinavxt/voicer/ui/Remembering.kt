@@ -9,43 +9,54 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.voicer.browser.Keep
 import com.abhinavxt.voicer.browser.RememberedSite
 
-/** The three questions about remembered sites; each names what will happen. */
+/** The questions about remembered sites; each names what will happen. */
 sealed interface Asking {
-    data class Remember(val site: String) : Asking
+    /** [keeps] is null for a site that is not remembered yet. */
+    data class Remember(val site: String, val keeps: Set<Keep>?) : Asking
     data class Forget(val site: String) : Asking
     data object ClearAll : Asking
 }
 
 @Composable
-fun AskDialog(asking: Asking, onDismiss: () -> Unit, onYes: () -> Unit) {
+fun AskDialog(
+    asking: Asking,
+    onDismiss: () -> Unit,
+    onRemember: (String, Set<Keep>) -> Unit,
+    onForget: (String) -> Unit,
+    onClearAll: () -> Unit,
+) {
     val (title, text, yes) = when (asking) {
-        is Asking.Remember -> Triple(
-            "Remember ${asking.site}?",
-            "Your sign-in, what the site stores, the pages you open there and how far you have read are kept on this " +
-                "phone after you close Voicer. They are encrypted. Other sites stay private as before.\n\n" +
-                "Anyone who can open Voicer on this phone will be signed in there too.",
-            "Remember",
-        )
+        is Asking.Remember -> return RememberDialog(asking, onDismiss, onRemember, onForget)
         is Asking.Forget -> Triple(
             "Forget ${asking.site}?",
             "The saved sign-in and pages are deleted. You stay signed in until you close Voicer.",
@@ -64,12 +75,75 @@ fun AskDialog(asking: Asking, onDismiss: () -> Unit, onYes: () -> Unit) {
         text = { Text(text) },
         confirmButton = {
             TextButton(
-                onClick = { onDismiss(); onYes() },
-                colors = if (asking is Asking.Remember) ButtonDefaults.textButtonColors()
-                else ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                onClick = {
+                    onDismiss()
+                    if (asking is Asking.Forget) onForget(asking.site) else onClearAll()
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(yes) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun RememberDialog(
+    asking: Asking.Remember,
+    onDismiss: () -> Unit,
+    onRemember: (String, Set<Keep>) -> Unit,
+    onForget: (String) -> Unit,
+) {
+    var keeps by remember(asking) { mutableStateOf(asking.keeps ?: Keep.entries.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Lock, null) },
+        title = { Text(if (asking.keeps == null) "Remember ${asking.site}?" else asking.site) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Kept on this phone after you close Voicer, encrypted:")
+                for (part in Keep.entries) {
+                    val (title, detail) = when (part) {
+                        Keep.SIGN_IN -> "Sign-in" to "The site's cookies"
+                        Keep.DATA -> "Site data" to "Progress and settings the site saves. A few sites keep the sign-in here"
+                        Keep.PAGES -> "My pages" to "What you open there and how far you have read"
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .toggleable(part in keeps, role = Role.Checkbox) { keeps = if (it) keeps + part else keeps - part }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(part in keeps, onCheckedChange = null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                            Text(detail, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (Keep.SIGN_IN in keeps || Keep.DATA in keeps) {
+                    Text(
+                        "Anyone who can open Voicer on this phone may be signed in there too.",
+                        Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onDismiss(); onRemember(asking.site, keeps) }, enabled = keeps.isNotEmpty()) {
+                Text(if (asking.keeps == null) "Remember" else "Save")
+            }
+        },
+        dismissButton = {
+            if (asking.keeps != null) {
+                TextButton(
+                    onClick = { onDismiss(); onForget(asking.site) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Forget site") }
+            }
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
     )
 }
 

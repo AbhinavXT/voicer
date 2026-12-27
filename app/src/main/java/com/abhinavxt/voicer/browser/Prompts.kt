@@ -14,6 +14,16 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
 
 /** Dialogs that pages ask for: alerts, questions, drop-down lists and sign-ins. */
 class Prompts(private val activity: Activity) : PromptDelegate {
+    private val open = mutableSetOf<AlertDialog>()
+
+    /** While the app is locked. The questions wait: pages have to be answered. */
+    var hidden = false
+        set(value) {
+            if (field == value) return
+            field = value
+            // A copy: showing or hiding must not trip over one that closes.
+            for (dialog in open.toList()) if (value) dialog.hide() else dialog.show()
+        }
 
     override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt) =
         show(prompt, prompt.title, prompt.message) { setPositiveButton("OK") { _, _ -> it(prompt.dismiss()) } }
@@ -96,17 +106,26 @@ class Prompts(private val activity: Activity) : PromptDelegate {
                 result.complete(response)
             }
         }
-        val dialog = AlertDialog.Builder(activity)
+        lateinit var dialog: AlertDialog
+        val closed = {
+            if (open.remove(dialog) && !prompt.isComplete) answer(prompt.dismiss())
+        }
+        dialog = AlertDialog.Builder(activity)
             .setTitle(title?.ifBlank { null })
             .setMessage(message?.ifBlank { null })
             .apply { build(answer) }
-            .setOnDismissListener { if (!prompt.isComplete) answer(prompt.dismiss()) }
+            .setOnDismissListener { closed() }
             .create()
         // The page may withdraw its question, for example by navigating away.
         prompt.delegate = object : PromptDelegate.PromptInstanceDelegate {
-            override fun onPromptDismiss(prompt: PromptDelegate.BasePrompt) = dialog.dismiss()
+            override fun onPromptDismiss(prompt: PromptDelegate.BasePrompt) {
+                dialog.dismiss()
+                // One that was never shown does not say that it has closed.
+                closed()
+            }
         }
-        dialog.show()
+        open += dialog
+        if (!hidden) dialog.show()
         return result
     }
 

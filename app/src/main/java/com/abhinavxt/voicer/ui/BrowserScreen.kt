@@ -72,7 +72,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.painterResource
@@ -94,10 +96,14 @@ import com.abhinavxt.voicer.browser.Address
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.PageConnection.From
 import com.abhinavxt.voicer.browser.Tab
+import com.abhinavxt.voicer.browser.SelectionMenu
+import com.abhinavxt.voicer.gesture.GestureAction
+import com.abhinavxt.voicer.gesture.Gestures
+import com.abhinavxt.voicer.gesture.Stroke
 import com.abhinavxt.voicer.tts.SpeechPlayer
+import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.VoiceStore
 import kotlinx.coroutines.launch
-import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
 @Composable
@@ -105,13 +111,18 @@ fun BrowserScreen(
     browser: Browser,
     player: SpeechPlayer,
     voices: VoiceStore,
-    selection: GeckoSession.SelectionActionDelegate,
+    gestures: Gestures,
+    selection: SelectionMenu,
     onListen: (From) -> Unit,
+    appLock: Boolean,
+    onAppLock: () -> Unit,
 ) {
     val tab = browser.current
     val speech by player.state.collectAsState()
     var showTabs by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
+    var showGestures by remember { mutableStateOf(false) }
+    var drawn by remember { mutableStateOf(emptyList<Stroke>()) }
     var editing by remember { mutableStateOf(false) }
     var greeted by rememberSaveable { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Asking?>(null) }
@@ -140,11 +151,34 @@ fun BrowserScreen(
             onVoice = { showVoice = true },
             onRemember = {
                 val known = tab?.let(browser::rememberedSite)
-                if (known != null) asking = Asking.Forget(known.name)
-                else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it) } }
+                if (known != null) asking = Asking.Remember(known.name, known.keeps)
+                else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
             },
+            onGestures = { showGestures = true },
+            appLock = appLock,
+            onAppLock = onAppLock,
             onClear = onClear,
         )
+    }
+
+    fun perform(action: GestureAction) {
+        when (action) {
+            GestureAction.PREVIOUS_TAB -> browser.step(-1)
+            GestureAction.NEXT_TAB -> browser.step(1)
+            GestureAction.CLOSE_TAB -> tab?.let(browser::close)
+            GestureAction.NEW_TAB -> browser.newTab()
+            GestureAction.SHOW_TABS -> showTabs = true
+            GestureAction.BACK -> browser.back()
+            GestureAction.FORWARD -> tab?.session?.goForward()
+            GestureAction.RELOAD -> tab?.session?.reload()
+            GestureAction.TOP -> tab?.session?.panZoomController?.scrollToTop()
+            GestureAction.BOTTOM -> tab?.session?.panZoomController?.scrollToBottom()
+            GestureAction.LISTEN -> when {
+                speech.status == SpeechStatus.PAUSED -> player.resume()
+                speech.active -> player.pause()
+                tab?.page != null -> onListen(From.SCREEN)
+            }
+        }
     }
 
     Surface(Modifier.fillMaxSize()) {
@@ -160,7 +194,22 @@ fun BrowserScreen(
                     if (wide) actions()
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            val haptics = LocalHapticFeedback.current
+            Box(
+                Modifier.weight(1f).fillMaxWidth().strokes(
+                    // The ends of a selection are dragged about in the same way.
+                    enabled = { gestures.on && !selection.showing },
+                    claims = { it in gestures.all },
+                    onChange = {
+                        drawn = it
+                        if (it in gestures.all) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDone = { strokes ->
+                        drawn = emptyList()
+                        strokes?.let(gestures.all::get)?.let(::perform)
+                    },
+                )
+            ) {
                 if (tab == null || tab.url.isBlank()) {
                     StartPage(
                         greeted, { greeted = true }, browser.remembered.all,
@@ -170,6 +219,7 @@ fun BrowserScreen(
                 } else {
                     Page(tab, selection)
                 }
+                gestures.all[drawn]?.let { GestureHint(drawn, it, Modifier.align(Alignment.Center)) }
                 if (!fullScreen && tab?.loading == true) {
                     LinearProgressIndicator(
                         progress = { tab.progress / 100f }, Modifier.fillMaxWidth().height(3.dp),
@@ -202,19 +252,17 @@ fun BrowserScreen(
 
     if (showTabs) TabsSheet(browser, browser.readingTab.takeIf { speech.active }, onClear) { showTabs = false }
     asking?.let { question ->
-        AskDialog(question, onDismiss = { asking = null }) {
-            when (question) {
-                is Asking.Remember -> browser.remember(question.site)
-                is Asking.Forget -> browser.forget(question.site)
-                Asking.ClearAll -> browser.clearEverything()
-            }
-        }
+        AskDialog(
+            question, onDismiss = { asking = null },
+            onRemember = browser::remember, onForget = browser::forget, onClearAll = browser::clearEverything,
+        )
     }
+    if (showGestures) GesturesSheet(gestures) { showGestures = false }
     if (showVoice) VoiceSheet(player, voices) { showVoice = false }
 }
 
 @Composable
-private fun Page(tab: Tab, selection: GeckoSession.SelectionActionDelegate) {
+private fun Page(tab: Tab, selection: SelectionMenu) {
     val background = MaterialTheme.colorScheme.background.toArgb()
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -243,6 +291,9 @@ private fun Actions(
     onTabs: () -> Unit,
     onVoice: () -> Unit,
     onRemember: () -> Unit,
+    onGestures: () -> Unit,
+    appLock: Boolean,
+    onAppLock: () -> Unit,
     onClear: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -297,9 +348,11 @@ private fun Actions(
             item("Voice settings", action = onVoice)
             val known = tab?.let(browser::rememberedSite) != null
             item(
-                if (known) "Forget this site" else "Remember this site",
+                if (known) "What is remembered here" else "Remember this site",
                 enabled = known || tab?.url.orEmpty().startsWith("http"), action = onRemember,
             )
+            item("Gestures", action = onGestures)
+            item(if (appLock) "Turn off app lock" else "Turn on app lock", action = onAppLock)
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             item("Clear everything", danger = true) { onClear() }
         }

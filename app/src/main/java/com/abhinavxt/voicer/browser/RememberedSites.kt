@@ -15,9 +15,13 @@ import org.json.JSONObject
 /** A page of a remembered site, and how far down it was read. */
 data class Place(val url: String, val title: String, val scroll: Int)
 
+/** What can be kept of a site. The names are saved, so they must not change. */
+enum class Keep { SIGN_IN, DATA, PAGES }
+
 /** What is kept of one site. [name] is its registrable domain, so "blog.example.com" is under "example.com". */
 data class RememberedSite(
     val name: String,
+    val keeps: Set<Keep> = Keep.entries.toSet(),
     /** As the extension's cookies API describes them. */
     val cookies: JSONArray = JSONArray(),
     /** Local storage, by origin. */
@@ -26,6 +30,13 @@ data class RememberedSite(
     val places: List<Place> = emptyList(),
 ) {
     fun covers(host: String) = host == name || host.endsWith(".$name")
+
+    fun only(keeps: Set<Keep>) = RememberedSite(
+        name, keeps,
+        if (Keep.SIGN_IN in keeps) cookies else JSONArray(),
+        if (Keep.DATA in keeps) storage else emptyMap(),
+        if (Keep.PAGES in keeps) places else emptyList(),
+    )
 
     /** Where to go on: the last page that was read some way down, else the last one opened. */
     val latest: Place? get() = places.lastOrNull { it.scroll > 0 } ?: places.lastOrNull()
@@ -58,9 +69,10 @@ class RememberedSites(
 
     fun siteFor(host: String): RememberedSite? = all.firstOrNull { it.covers(host) }
 
-    fun add(name: String) {
-        if (all.any { it.name == name }) return
-        all = all + RememberedSite(name)
+    /** Remembers a site, or changes what is kept of it: the rest is deleted. */
+    fun set(name: String, keeps: Set<Keep>) {
+        if (all.none { it.name == name }) all = all + RememberedSite(name, keeps)
+        else all = all.map { if (it.name == name) it.only(keeps) else it }
         save()
     }
 
@@ -75,22 +87,22 @@ class RememberedSites(
         erase()
     }
 
-    fun setCookies(name: String, cookies: JSONArray) = change(name) { it.copy(cookies = cookies) }
+    fun setCookies(name: String, cookies: JSONArray) = change(name, Keep.SIGN_IN) { it.copy(cookies = cookies) }
 
-    fun setStorage(name: String, origin: String, data: JSONObject) = change(name) {
+    fun setStorage(name: String, origin: String, data: JSONObject) = change(name, Keep.DATA) {
         it.copy(storage = if (data.length() == 0) it.storage - origin else it.storage + (origin to data))
     }
 
     /** [scroll] is null while the page has not been moved: then the place saved for it stands. */
-    fun setPlace(name: String, url: String, title: String, scroll: Int?) = change(name) { site ->
+    fun setPlace(name: String, url: String, title: String, scroll: Int?) = change(name, Keep.PAGES) { site ->
         val before = site.places.firstOrNull { it.url == url }
         val place = Place(url, title.take(200), scroll ?: before?.scroll ?: 0)
         if (place == site.places.lastOrNull()) return@change site
         site.copy(places = (site.places.filter { it.url != url } + place).takeLast(MOST_PLACES))
     }
 
-    private fun change(name: String, edit: (RememberedSite) -> RememberedSite) {
-        val before = all.firstOrNull { it.name == name } ?: return
+    private fun change(name: String, part: Keep, edit: (RememberedSite) -> RememberedSite) {
+        val before = all.firstOrNull { it.name == name && part in it.keeps } ?: return
         val after = edit(before)
         if (after === before) return
         all = all.map { if (it === before) after else it }
@@ -131,6 +143,7 @@ class RememberedSites(
             for (site in sites) put(
                 JSONObject()
                     .put("name", site.name)
+                    .put("keeps", JSONArray(site.keeps.map { it.name }))
                     .put("cookies", site.cookies)
                     .put("storage", JSONObject().apply { site.storage.forEach { (origin, data) -> put(origin, data) } })
                     .put("places", JSONArray().apply {
@@ -145,6 +158,12 @@ class RememberedSites(
             val storage = site.getJSONObject("storage")
             RememberedSite(
                 site.getString("name"),
+                // Files from before there was a choice lack it, and hold everything.
+                site.optJSONArray("keeps")?.let { list ->
+                    val names = List(list.length()) { list.getString(it) }
+                    Keep.entries.filter { it.name in names }.toSet()
+                }
+                    ?: Keep.entries.toSet(),
                 site.getJSONArray("cookies"),
                 storage.keys().asSequence().associateWith { storage.getJSONObject(it) },
                 objects(site.getJSONArray("places")).map {

@@ -81,8 +81,8 @@ class SiteKeeper(private val sites: RememberedSites, private val scope: Coroutin
         answer.await()
     }
 
-    suspend fun remember(name: String) {
-        sites.add(name)
+    suspend fun remember(name: String, keeps: Set<Keep>) {
+        sites.set(name, keeps)
         tell("remember", name)
     }
 

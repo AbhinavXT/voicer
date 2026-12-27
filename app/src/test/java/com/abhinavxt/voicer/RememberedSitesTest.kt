@@ -1,5 +1,6 @@
 package com.abhinavxt.voicer
 
+import com.abhinavxt.voicer.browser.Keep
 import com.abhinavxt.voicer.browser.Place
 import com.abhinavxt.voicer.browser.RememberedSites
 import com.abhinavxt.voicer.browser.SealedFile
@@ -28,6 +29,7 @@ class RememberedSitesTest {
     private lateinit var file: File
     private var key = SecretKeySpec(ByteArray(32) { 7 }, "AES")
     private var erased = 0
+    private val all = Keep.entries.toSet()
     private val sealed get() = SealedFile(file) { key }
 
     @Before
@@ -57,7 +59,7 @@ class RememberedSitesTest {
     @Test
     fun `a site comes back whole, and nothing of it can be read in the file`() = runTest {
         val sites = open()
-        sites.add("example.com")
+        sites.set("example.com", all)
         sites.setCookies("example.com", JSONArray().put(JSONObject().put("name", "session").put("value", "token123")))
         sites.setStorage("example.com", "https://blog.example.com", JSONObject().put("progress", "42"))
         sites.setPlace("example.com", "https://blog.example.com/post", "A post", 900)
@@ -77,7 +79,7 @@ class RememberedSitesTest {
     @Test
     fun `opening a page keeps its place, and the start page of a site does not hide it`() = runTest {
         val sites = open()
-        sites.add("example.com")
+        sites.set("example.com", all)
         sites.setPlace("example.com", "https://example.com/post", "A post", 900)
         sites.setPlace("example.com", "https://example.com/post", "A post", null)
         sites.setPlace("example.com", "https://example.com/", "Home", null)
@@ -99,7 +101,7 @@ class RememberedSitesTest {
     @Test
     fun `forgetting the last site, or all, leaves no file and no key`() = runTest {
         val sites = open()
-        sites.add("example.com")
+        sites.set("example.com", all)
         advanceUntilIdle()
         assertTrue(file.exists())
         sites.remove("example.com")
@@ -107,7 +109,7 @@ class RememberedSitesTest {
         assertFalse(file.exists())
         assertEquals(1, erased)
 
-        sites.add("example.com")
+        sites.set("example.com", all)
         advanceUntilIdle()
         // Cleared before the file has been read.
         val again = open()
@@ -115,5 +117,37 @@ class RememberedSitesTest {
         advanceUntilIdle()
         assertTrue(again.all.isEmpty())
         assertFalse(file.exists())
+    }
+
+    @Test
+    fun `only what was chosen is kept, and the rest is deleted when the choice changes`() = runTest {
+        val sites = open()
+        fun fill() {
+            sites.setCookies("example.com", JSONArray().put(JSONObject().put("name", "session")))
+            sites.setStorage("example.com", "https://example.com", JSONObject().put("progress", "42"))
+            sites.setPlace("example.com", "https://example.com/post", "A post", 900)
+        }
+        sites.set("example.com", setOf(Keep.SIGN_IN))
+        fill()
+        advanceUntilIdle()
+        var site = open().apply { load() }.all.single()
+        assertEquals(setOf(Keep.SIGN_IN), site.keeps)
+        assertEquals(1, site.cookies.length())
+        assertTrue(site.storage.isEmpty() && site.places.isEmpty())
+
+        sites.set("example.com", all)
+        fill()
+        sites.set("example.com", setOf(Keep.PAGES))
+        advanceUntilIdle()
+        site = open().apply { load() }.all.single()
+        assertEquals(0, site.cookies.length())
+        assertTrue(site.storage.isEmpty())
+        assertEquals(900, site.latest!!.scroll)
+    }
+
+    @Test
+    fun `a file from before there was a choice holds everything`() {
+        val old = """{"sites":[{"name":"example.com","cookies":[],"storage":{},"places":[]}]}"""
+        assertEquals(all, RememberedSites.decode(old).single().keeps)
     }
 }

@@ -62,6 +62,7 @@ const VoicerPlace = (() => {
 
   function stop() {
     send = null;
+    storedBefore = null;
     clearInterval(timer);
   }
 

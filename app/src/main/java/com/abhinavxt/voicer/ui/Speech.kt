@@ -269,7 +269,7 @@ private fun VoiceRow(voice: VoiceInfo, chosen: Boolean, onPick: () -> Unit) {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),

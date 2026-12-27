@@ -6,8 +6,12 @@ An Android browser that is private by default and reads web pages aloud.
   are gone when the tabs close. There is no history, and screenshots are blocked.
   Storage that Gecko would back with files (IndexedDB, service workers) is off, so a few web apps may not work.
 - **Remembers only what you ask it to.** "Remember this site" in the menu keeps that site's sign-in, its local
-  storage, the pages opened there and how far they were read. They are saved encrypted, with a key that Android's
-  keystore never hands out, and are left out of backups. "Forget this site" or "Clear everything" deletes them.
+  storage, and the pages opened there and how far they were read, or only those of the three you tick. They are
+  saved encrypted, with a key that Android's keystore never hands out, and are left out of backups. "Forget site" or
+  "Clear everything" deletes them.
+- **App lock.** Turned on in the menu, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
+- **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
+  Draw your own and choose what they do under "Gestures" in the menu.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
@@ -34,6 +38,7 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 | Part | Where |
 |---|---|
 | Finding, marking and following text in the page | `app/src/main/assets/reader` (a bundled WebExtension) |
+| Gestures: strokes and what they do | `gesture/` |
 | Tabs, private sessions, link to the page script | `browser/` |
 | Sentence queue, engines, media controls | `tts/` |
 | Neural voices: list, downloads, synthesis | `tts/NeuralCatalog.kt`, `VoiceStore.kt`, `SherpaSynthesizer.kt` |
