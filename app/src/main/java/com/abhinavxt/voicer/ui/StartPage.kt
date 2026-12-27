@@ -31,7 +31,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.abhinavxt.voicer.browser.RememberedSite
 import com.abhinavxt.voicer.ui.theme.Marker
 
 private val HEADLINE = "Any page on the web, read aloud.".split(" ")
@@ -41,9 +40,6 @@ private val HEADLINE = "Any page on the web, read aloud.".split(" ")
 fun StartPage(
     greeted: Boolean,
     onGreeted: () -> Unit,
-    remembered: List<RememberedSite>,
-    onOpen: (String) -> Unit,
-    onForget: (String) -> Unit,
     onSearch: () -> Unit,
     onVoice: () -> Unit,
 ) {
@@ -72,15 +68,14 @@ fun StartPage(
                 }
                 TextButton(onVoice, Modifier.heightIn(min = 48.dp)) { Text("Choose a voice") }
             }
-            if (remembered.isNotEmpty()) ContinueList(remembered, onOpen, onForget)
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
                     Icons.Default.Lock, null, Modifier.padding(top = 2.dp).size(16.dp),
                     MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    if (remembered.isEmpty()) "Always private. No history, cookies or cache are kept once you close Voicer."
-                    else "Only the sites above are remembered, encrypted on this phone. Nothing else is kept once you close Voicer.",
+                    // The same whether or not there are any: this page does not tell.
+                    "Always private. Once you close Voicer, nothing is kept but the sites you ask it to remember.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

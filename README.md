@@ -8,7 +8,7 @@ An Android browser that is private by default and reads web pages aloud.
 - **Remembers only what you ask it to.** "Remember this site" in the menu keeps that site's sign-in, its local
   storage, and the pages opened there and how far they were read, or only those of the three you tick. They are
   saved encrypted, with a key that Android's keystore never hands out, and are left out of backups. "Forget site" or
-  "Clear everything" deletes them.
+  "Clear everything" deletes them. The start page does not show them; the menu's "Remembered sites" does.
 - **App lock.** Turned on in the menu, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
 - **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
   Draw your own and choose what they do under "Gestures" in the menu.

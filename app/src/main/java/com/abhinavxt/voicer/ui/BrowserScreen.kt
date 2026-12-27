@@ -124,6 +124,7 @@ fun BrowserScreen(
     val speech by player.state.collectAsState()
     var showTabs by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
+    var showRemembered by remember { mutableStateOf(false) }
     var showTheme by remember { mutableStateOf(false) }
     var showGestures by remember { mutableStateOf(false) }
     var drawn by remember { mutableStateOf(emptyList<Stroke>()) }
@@ -158,6 +159,7 @@ fun BrowserScreen(
                 if (known != null) asking = Asking.Remember(known.name, known.keeps)
                 else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
             },
+            onRemembered = { showRemembered = true },
             onTheme = { showTheme = true },
             onGestures = { showGestures = true },
             appLock = appLock,
@@ -217,8 +219,7 @@ fun BrowserScreen(
             ) {
                 if (tab == null || tab.url.isBlank()) {
                     StartPage(
-                        greeted, { greeted = true }, browser.remembered.all,
-                        onOpen = { browser.load(it) }, onForget = { asking = Asking.Forget(it) },
+                        greeted, { greeted = true },
                         onSearch = { editing = true }, onVoice = { showVoice = true },
                     )
                 } else {
@@ -256,6 +257,12 @@ fun BrowserScreen(
     }
 
     if (showTabs) TabsSheet(browser, browser.readingTab.takeIf { speech.active }, onClear) { showTabs = false }
+    if (showRemembered) {
+        RememberedSheet(
+            browser.remembered.all, onOpen = { showRemembered = false; browser.load(it) },
+            onForget = { asking = Asking.Forget(it) }, onClose = { showRemembered = false },
+        )
+    }
     asking?.let { question ->
         AskDialog(
             question, onDismiss = { asking = null },
@@ -297,6 +304,7 @@ private fun Actions(
     onTabs: () -> Unit,
     onVoice: () -> Unit,
     onRemember: () -> Unit,
+    onRemembered: () -> Unit,
     onTheme: () -> Unit,
     onGestures: () -> Unit,
     appLock: Boolean,
@@ -358,6 +366,7 @@ private fun Actions(
                 if (known) "What is remembered here" else "Remember this site",
                 enabled = known || tab?.url.orEmpty().startsWith("http"), action = onRemember,
             )
+            if (browser.remembered.all.isNotEmpty()) item("Remembered sites", action = onRemembered)
             item("Theme", action = onTheme)
             item("Gestures", action = onGestures)
             item(if (appLock) "Turn off app lock" else "Turn on app lock", action = onAppLock)

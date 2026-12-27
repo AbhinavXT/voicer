@@ -34,6 +34,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.abhinavxt.voicer.browser.Keep
+import com.abhinavxt.voicer.browser.Place
+import com.abhinavxt.voicer.browser.RememberedSite
 import com.abhinavxt.voicer.gesture.GestureAction
 import com.abhinavxt.voicer.gesture.Gestures
 import com.abhinavxt.voicer.gesture.Stroke
@@ -46,6 +48,7 @@ import com.abhinavxt.voicer.ui.Asking
 import com.abhinavxt.voicer.ui.GestureHint
 import com.abhinavxt.voicer.ui.GesturesSheet
 import com.abhinavxt.voicer.ui.LockScreen
+import com.abhinavxt.voicer.ui.RememberedSheet
 import com.abhinavxt.voicer.ui.StartPage
 import com.abhinavxt.voicer.ui.ThemeSheet
 import com.abhinavxt.voicer.ui.VoiceSheet
@@ -279,6 +282,20 @@ class ScreensTest {
     }
 
     @Test
+    fun `a remembered site is opened where it was left, or forgotten`() {
+        val sites = listOf(
+            RememberedSite("example.com", places = listOf(Place("https://blog.example.com/3", "Chapter three", 900))),
+            RememberedSite("example.org", setOf(Keep.SIGN_IN)),
+        )
+        val done = mutableListOf<String>()
+        compose.setContent { VoicerTheme { RememberedSheet(sites, { done += it }, { done += "forget $it" }, {}) } }
+        picture("sites")
+        compose.onNodeWithText("Chapter three").performClick()
+        compose.onNodeWithContentDescription("Forget example.org").performClick()
+        assertEquals(listOf("https://blog.example.com/3", "forget example.org"), done)
+    }
+
+    @Test
     fun `the hint names the gesture`() {
         compose.setContent { VoicerTheme { GestureHint(listOf(UP, LEFT), GestureAction.CLOSE_TAB) } }
         compose.onNodeWithContentDescription("up then left").assertExists()
@@ -320,7 +337,7 @@ class ScreensTest {
         compose.setContent {
             VoicerTheme(look) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
-                    StartPage(true, {}, emptyList(), {}, {}, {}, {})
+                    StartPage(true, {}, {}, {})
                 }
             }
         }
