@@ -31,6 +31,11 @@ object Address {
     fun find(text: String): String? =
         Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.', ',', ')', '"', '\'', '>', '”')
 
+    /** The address, if that is what a text from elsewhere is about: pages are often shared with their title before it. */
+    fun link(text: String): String? = find(text)?.takeIf {
+        text.length - it.length < 200 && text.lines().count(String::isNotBlank) <= 3
+    }
+
     /** Whether both are web pages of one host, "www." aside, and the first is not less secure. */
     fun sameSite(url: String, other: String): Boolean {
         fun parts(address: String) = runCatching { URI(address) }.getOrNull()

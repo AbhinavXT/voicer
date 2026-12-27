@@ -203,14 +203,14 @@ private const val FEW = 4
 fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
     val speech by player.state.collectAsState()
     val settings = player.settings
-    var speed by remember { mutableFloatStateOf(settings.speed) }
+    var speed by remember(speech.ownVoice, speech.site) { mutableFloatStateOf(player.speed) }
     var pitch by remember { mutableFloatStateOf(settings.pitch) }
     var online by remember { mutableStateOf(settings.allowOnline) }
     var words by remember { mutableStateOf(settings.highlightWords) }
     var voices by remember { mutableStateOf<List<VoiceInfo>>(emptyList()) }
     val language = speech.language ?: LocalLocale.current.platformLocale
     var chosen by remember(language, speech.voice) {
-        mutableStateOf(speech.voice?.id ?: settings.voiceFor(language.language))
+        mutableStateOf(speech.voice?.id ?: player.voiceFor(language.language))
     }
 
     val installed by store.installed.collectAsState()
@@ -233,6 +233,14 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 16.dp)) {
             item { Text("Voice settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge) }
+            speech.site?.takeIf { speech.ready }?.let { site ->
+                item {
+                    Toggle(
+                        "Only for $site", "This site gets a speed and voice of its own, remembered with it", speech.ownVoice,
+                        player::setForSite,
+                    )
+                }
+            }
             item {
                 Setting("Speed", speed, 0.5f..3f, { speed = it }) { player.setSpeed(speed) }
                 Setting("Pitch", pitch, 0.5f..2f, { pitch = it }) { player.setPitch(pitch) }

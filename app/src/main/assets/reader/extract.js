@@ -5,6 +5,8 @@
  *
  * A block is a run of inline text between two block boundaries. Its whitespace is collapsed, and `parts`
  * records where each stretch came from, so any [start, end) of its text maps back to a DOM Range.
+ *
+ * A picture's description is a block without parts, whose `node` is the picture.
  */
 const VoicerExtract = (() => {
   const NOT_TEXT = new Set([
@@ -22,6 +24,11 @@ const VoicerExtract = (() => {
   const HEADING = /^H[1-6]$/;
   /** How far above its main element an article's other parts are looked for: an advert may split it in two. */
   const NEAR = 5;
+  /** Smaller pictures, in CSS pixels, are icons and smileys. */
+  const PICTURE = 64;
+  const FILE_NAME = /^\S+\.(jpe?g|png|gif|webp|svg|avif)$/i;
+  /** Longer headings of table columns are sentences, and not names to be said before every cell. */
+  const LONGEST_NAME = 60;
   const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 
   /**
@@ -65,9 +72,57 @@ const VoicerExtract = (() => {
     return (shadow || el).childNodes;
   }
 
-  /** All text blocks under [root]; menus, footers, comments and the like too if [weights] is null. */
-  function collect(root, weights = measure()) {
+  /** What a picture shows, in the page's own words; "" if it does not say, or is only an ornament. */
+  function description(img) {
+    const text = (img.getAttribute("alt") || "").replace(/\s+/g, " ").trim();
+    if (text.length < 3 || FILE_NAME.test(text) || !/[\p{L}\p{N}]/u.test(text)) return "";
+    if (["presentation", "none"].includes(img.getAttribute("role"))) return "";
+    const box = img.getBoundingClientRect();
+    if (box.width < PICTURE || box.height < PICTURE || getComputedStyle(img).visibility !== "visible") return "";
+    return text;
+  }
+
+  const plain = (el) => el.textContent.replace(/[\u00ad\u200b]/g, "").replace(/\s+/g, " ").trim();
+
+  /** The heading of the column of each cell under a table's heading row. Tables that only arrange a page have none. */
+  function columnsOf(table) {
+    const names = new Map();
+    if (["presentation", "none"].includes(table.getAttribute("role")) || table.querySelector("table")) return names;
+    const rows = [...table.rows];
+    const isHead = (row) => row.cells.length > 1 &&
+      (row.parentElement.tagName === "THEAD" || [...row.cells].every((c) => c.tagName === "TH"));
+    let heads = null;
+    /** Columns taken by cells from rows above, and for how many more rows. */
+    let taken = [];
+    for (const row of rows) {
+      const head = isHead(row);
+      const now = [];
+      let at = 0;
+      for (const cell of row.cells) {
+        while (taken[at] > 0) at++;
+        for (let i = 0; i < Math.min(cell.colSpan, 100); i++) {
+          if (head) now[at + i] = plain(cell);
+          if (cell.rowSpan > 1) taken[at + i] = cell.rowSpan;
+          if (i > 0 || head || !heads || cell.tagName === "TH") continue;
+          const name = heads[at];
+          if (name && name.length <= LONGEST_NAME && cell.colSpan === 1 && name !== plain(cell)) names.set(cell, name);
+        }
+        at += Math.max(1, cell.colSpan);
+      }
+      taken = Array.from(taken, (n) => Math.max(0, (n || 0) - 1));
+      // Of several heading rows, the lowest is the most exact.
+      if (head) heads = Object.assign(heads && !names.size ? heads : [], now);
+    }
+    return names;
+  }
+
+  /** All text blocks under [root]; menus, footers, comments and the like too if [weights] is null. With [images], what
+   *  pictures show too. */
+  function collect(root, weights = measure(), images = false) {
     const blocks = [];
+    const tables = new Map();
+    let cell = null;
+    let code = false;
     let current = null;
 
     function flush() {
@@ -75,6 +130,11 @@ const VoicerExtract = (() => {
         const trimmed = current.text.replace(/\s+$/, "");
         if (/[\p{L}\p{N}]/u.test(trimmed)) {
           current.text = trimmed;
+          // The name is said once for a cell of several lines.
+          if (current.cell && current.cell.first) {
+            current.column = current.cell.column;
+            current.cell.first = false;
+          }
           blocks.push(current);
         }
       }
@@ -100,7 +160,7 @@ const VoicerExtract = (() => {
         }
         let j = i + 1;
         while (j < data.length && !/[\s\u00ad\u200b]/.test(data[j])) j++;
-        if (!current) current = { text: "", parts: [], owner, node, linkLength: 0 };
+        if (!current) current = { text: "", parts: [], owner, node, linkLength: 0, cell, code };
         current.parts.push({ at: current.text.length, node, offset: i });
         current.text += data.slice(i, j);
         if (inLink) current.linkLength += j - i;
@@ -117,12 +177,28 @@ const VoicerExtract = (() => {
       if (node.tagName === "BR") { flush(); return; }
       const style = getComputedStyle(node);
       if (skipped(node, style, weights)) return;
+      if (node.tagName === "IMG") {
+        const text = images && visible ? description(node) : "";
+        if (!text) return;
+        flush();
+        blocks.push({ text, parts: [], owner, node, linkLength: 0, cell: null, code: false, image: true });
+        return;
+      }
       const inline = style.display.startsWith("inline") || style.display === "contents" || style.display.startsWith("ruby");
       if (!inline) flush();
       const nextOwner = inline ? owner : node;
       const shown = style.visibility === "visible";
+      const before = { cell, code };
+      if (node.tagName === "TABLE") tables.set(node, columnsOf(node));
+      if (node.tagName === "TD" || node.tagName === "TH") {
+        const names = tables.get(node.closest("table"));
+        // Without named columns, a table is as likely there to arrange the page.
+        cell = names && names.size ? { column: names.get(node) || "", first: true } : null;
+      }
+      if (node.tagName === "PRE") code = true;
       for (const child of childrenOf(node)) walk(child, nextOwner, inLink || node.tagName === "A", shown);
       if (!inline) flush();
+      ({ cell, code } = before);
     }
 
     walk(root, root, false, true);
@@ -139,7 +215,7 @@ const VoicerExtract = (() => {
    * chapter told in dialogue there may be no others, and its blurb would pass for the article.
    */
   function prose(block) {
-    if (linkShare(block) >= 0.4) return 0;
+    if (block.image || linkShare(block) >= 0.4) return 0;
     const long = block.text.length >= (CJK.test(block.text) ? 20 : 60);
     return block.text.length * (long ? 1 : 0.3);
   }
@@ -187,13 +263,21 @@ const VoicerExtract = (() => {
       (prose(b) >= 80 && linkShare(b) < 0.25 && look(b) === usual && isInside(b.owner, near)));
   }
 
+  /** Without the descriptions that the text next to the picture, often its caption, repeats. */
+  function undoubled(blocks) {
+    const said = (b) => b && b.text.toLowerCase().replace(/[.\s]+$/, "");
+    return blocks.filter((b, i) => !b.image || (said(b) !== said(blocks[i - 1]) && said(b) !== said(blocks[i + 1])));
+  }
+
   /** The blocks worth reading aloud, in page order. [found]: is there an article, or just whatever the page has? */
-  function readable() {
-    const all = collect(document.body);
+  function readable(images = false) {
+    const all = undoubled(collect(document.body, measure(), images));
     const root = mainElement(all);
     if (!root) return { found: false, blocks: all };
     const inside = withParts(all, root);
-    const kept = inside.filter((b) => linkShare(b) < 0.9 || HEADING.test(b.owner.tagName) || b.owner.tagName === "P");
+    // A table row without its linked names would be numbers of nobody knows what.
+    const kept = inside.filter((b) =>
+      linkShare(b) < 0.9 || b.cell || HEADING.test(b.owner.tagName) || b.owner.tagName === "P");
     if (!kept.some((b) => b.owner.tagName === "H1")) {
       const title = all.slice(0, all.indexOf(inside[0])).filter((b) => b.owner.tagName === "H1").pop();
       if (title) kept.unshift(title);
@@ -216,6 +300,12 @@ const VoicerExtract = (() => {
   /** A Range over [start, end) of the block's text, or null if the page has changed under it. */
   function rangeOf(block, start, end) {
     if (end <= start || end > block.text.length) return null;
+    if (block.image) {
+      if (!block.node.isConnected) return null;
+      const range = document.createRange();
+      range.selectNode(block.node);
+      return range;
+    }
     const a = locate(block, start);
     const b = locate(block, end - 1);
     if (!a.node.isConnected || !b.node.isConnected) return null;
@@ -233,6 +323,12 @@ const VoicerExtract = (() => {
   function offsetAfter(block, node, offset) {
     const point = document.createRange();
     point.setStart(node, offset);
+    if (block.image) {
+      if (!block.node.isConnected) return -1;
+      const at = document.createRange();
+      at.selectNode(block.node);
+      return at.compareBoundaryPoints(Range.START_TO_START, point) >= 0 ? 0 : -1;
+    }
     for (const part of block.parts) {
       if (part.node === node) {
         const next = block.parts[block.parts.indexOf(part) + 1];
@@ -247,5 +343,12 @@ const VoicerExtract = (() => {
 
   const isHeading = (block) => HEADING.test(block.owner.tagName);
 
-  return { readable, collect, rangeOf, offsetAfter, isHeading };
+  /** What decides whether the app reads it. "link": it is nothing but links. */
+  function kind(block) {
+    if (block.image) return "image";
+    if (block.code) return "code";
+    return linkShare(block) >= 0.9 && !block.cell && !isHeading(block) ? "link" : "text";
+  }
+
+  return { readable, collect, rangeOf, offsetAfter, isHeading, kind };
 })();

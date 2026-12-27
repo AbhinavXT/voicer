@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.lifecycleScope
+import com.abhinavxt.voicer.browser.Address
 import com.abhinavxt.voicer.browser.PageConnection
 import com.abhinavxt.voicer.browser.Prompts
 import com.abhinavxt.voicer.browser.SelectionMenu
@@ -70,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 } else kept.SaveableStateProvider("browser") {
                     BrowserScreen(
                         app.browser, app.player, app.voices, app.words, app.saver, app.gestures, app.saved, selection, ::listen,
-                        lock.enabled, ::toggleLock,
+                        lock.enabled, ::toggleLock, app.backup,
                     )
                 }
             }
@@ -81,6 +82,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         canAsk = lock.available
         lock.onShown(check::launch)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // After the app lock, whose check takes the focus away and gives it back.
+        if (!hasFocus || lock.locked || !app.listenToCopied) return
+        app.listenToCopied = false
+        val text = copiedText(this, ::say) { Address.link(it) != null } ?: return
+        askForNotifications()
+        app.browser.listenTo(text)
     }
 
     override fun onStop() {
@@ -150,9 +161,13 @@ class MainActivity : ComponentActivity() {
 
     private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-    private fun listen(from: PageConnection.From) {
-        // Only for the playback controls; reading works without it.
+    /** Only for the playback controls; reading works without it. */
+    private fun askForNotifications() {
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun listen(from: PageConnection.From) {
+        askForNotifications()
         app.browser.listen(from)
     }
 

@@ -1,6 +1,7 @@
 package com.abhinavxt.voicer
 
 import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.ReadingOptions
 import com.abhinavxt.voicer.tts.Sentences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,4 +53,15 @@ class SentencesTest {
 
     @Test
     fun punctuationAloneIsSilent() = assertTrue(split("* * *").isEmpty())
+
+    @Test
+    fun citationMarksAndAddressesAreSaidOnlyIfWanted() {
+        fun said(text: String, options: ReadingOptions) =
+            Sentences.split(listOf(Block(0, text)), Locale.ENGLISH, options = options).joinToString("|") { it.spoken.replace(Regex(" +"), " ") }
+        val text = "Known [1, 2] and shown [3–5] at www.example.com today."
+        assertEquals("Known and shown at link today.", said(text, ReadingOptions()))
+        assertEquals("Known and shown at today.", said(text, ReadingOptions(skipLinks = true)))
+        assertEquals("Known [1, 2] and shown [3–5] at link today.", said(text, ReadingOptions(skipCitations = false)))
+        assertEquals("a range of numbers is no citation", "In [0, 1] too.", said("In [0, 1] too.", ReadingOptions()))
+    }
 }

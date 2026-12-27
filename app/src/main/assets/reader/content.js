@@ -10,6 +10,8 @@
   let blocks = [];
   /** Reading started from a selection outside the article, so it goes through everything on the page. */
   let everything = false;
+  /** Read what pictures show, too. */
+  let images = false;
   let lastUserScroll = 0;
   let lastRedraw = 0;
 
@@ -56,28 +58,29 @@
 
   /** The page's text. Pages often show their frame first and fetch the article after it, so little text is waited on. */
   async function readableSoon() {
-    let result = VoicerExtract.readable();
+    let result = VoicerExtract.readable(images);
     for (let i = 0; i < 6 && !result.found; i++) {
       await sleep(400);
-      result = VoicerExtract.readable();
+      result = VoicerExtract.readable(images);
     }
     return result.blocks;
   }
 
-  async function extract({ requestId, from }) {
+  async function extract({ requestId, from, images: wanted }) {
+    images = wanted === true;
     let start = { block: 0, offset: 0 };
     try {
       // Read the selection first: nothing below may be allowed to disturb it.
       const selection = getSelection();
       const selected = from === "selection" && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
       everything = false;
-      blocks = selected ? VoicerExtract.readable().blocks : await readableSoon();
+      blocks = selected ? VoicerExtract.readable(images).blocks : await readableSoon();
       if (selected) {
         let at = startAt(selected);
         if (!at) {
           // The selection is outside the article: read on from there through everything on the page.
           everything = true;
-          blocks = VoicerExtract.collect(document.body, null);
+          blocks = VoicerExtract.collect(document.body, null, images);
           at = startAt(selected);
         }
         start = at || start;
@@ -97,7 +100,11 @@
   }
 
   function described(block, id) {
-    return { id, text: block.text, heading: VoicerExtract.isHeading(block) };
+    const all = { id, text: block.text, heading: VoicerExtract.isHeading(block) };
+    const kind = VoicerExtract.kind(block);
+    if (kind !== "text") all.kind = kind;
+    if (block.column) all.column = block.column;
+    return all;
   }
 
   function next() {
@@ -135,8 +142,8 @@
    * summary. The page may have been drawn anew meanwhile, so known text is recognised by its words too.
    */
   function added() {
-    const now = everything ? VoicerExtract.collect(document.body, null) : VoicerExtract.readable().blocks;
-    const nodes = new Set(blocks.flatMap((b) => b.parts.map((p) => p.node)));
+    const now = everything ? VoicerExtract.collect(document.body, null, images) : VoicerExtract.readable(images).blocks;
+    const nodes = new Set(blocks.flatMap((b) => [b.node, ...b.parts.map((p) => p.node)]));
     const texts = new Set(blocks.map((b) => b.text));
     const known = (b) => nodes.has(b.node) || texts.has(b.text);
     let last = now.length - 1;
@@ -179,7 +186,7 @@
   function redrawn(index) {
     if (Date.now() - lastRedraw < 1000) return null;
     lastRedraw = Date.now();
-    const now = VoicerExtract.collect(document.body, null);
+    const now = VoicerExtract.collect(document.body, null, images);
     let from = 0;
     for (let i = 0; i < blocks.length; i++) {
       if (blocks[i].node.isConnected) continue;

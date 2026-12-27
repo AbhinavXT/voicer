@@ -5,6 +5,8 @@ import com.abhinavxt.voicer.browser.PageDates
 import com.abhinavxt.voicer.browser.Uploads
 import com.abhinavxt.voicer.document.DocumentReader
 import com.abhinavxt.voicer.document.UnreadableFile
+import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.BlockKind
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -126,5 +128,22 @@ class DocumentReaderTest {
     fun `a picked file's name cannot lead anywhere else`() {
         assertEquals("_.._evil", Uploads.safe("/../evil"))
         assertEquals("file", Uploads.safe(".."))
+    }
+
+    @Test
+    fun `tables, code, links and pictures are told apart`() {
+        val page = """<html lang="en"><body><p>Text with <a href="x">a link</a> and <img alt="smile"> more.</p>
+            <img alt="A tree in snow"><img alt="photo.jpg"><p><a href="1">Chapter 1</a></p><pre>let x = 1</pre>
+            <table><tr><th>Name</th><th>Price</th></tr><tr><td><a href="a">Apple</a></td><td>20<br>euros</td></tr></table>
+            <table><tr><td>Plain</td></tr></table></body></html>"""
+        assertEquals(
+            listOf(
+                Block(0, "Text with a link and more."), Block(1, "A tree in snow", kind = BlockKind.IMAGE),
+                Block(2, "Chapter 1", kind = BlockKind.LINK), Block(3, "let x = 1", kind = BlockKind.CODE),
+                Block(4, "Name"), Block(5, "Price"), Block(6, "Apple", column = "Name"), Block(7, "20", column = "Price"),
+                Block(8, "euros"), Block(9, "Plain"),
+            ),
+            read(page.toByteArray(), "a.html").blocks,
+        )
     }
 }

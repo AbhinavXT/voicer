@@ -30,12 +30,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.browser.BrowseSettings
 import com.abhinavxt.voicer.document.Mark
 import com.abhinavxt.voicer.document.OpenDocument
 import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.BlockKind
 import com.abhinavxt.voicer.ui.theme.Marker
 
 private const val SMALLEST = 0.8f
@@ -112,7 +114,11 @@ private fun Paragraph(block: Block, mark: Mark?, size: Float, onTap: (Int) -> Un
             .padding(top = if (block.heading) 20.dp else 0.dp, bottom = 14.dp)
             .semantics { if (block.heading) heading() }
             .pointerInput(block) { detectTapGestures { at -> layout?.let { onTap(it.getOffsetForPosition(at)) } } },
-        style = style.copy(fontSize = style.fontSize * size, lineHeight = style.fontSize * size * 1.55f),
+        style = style.copy(
+            fontSize = style.fontSize * size, lineHeight = style.fontSize * size * 1.55f,
+            // Not the author's text, but what a picture shows.
+            fontStyle = if (block.kind == BlockKind.IMAGE) FontStyle.Italic else style.fontStyle,
+        ),
         onTextLayout = { layout = it },
     )
 }

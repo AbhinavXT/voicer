@@ -83,6 +83,15 @@ import com.abhinavxt.voicer.ui.PlayerBar
 import com.abhinavxt.voicer.ui.QueueSheet
 import com.abhinavxt.voicer.ui.ReaderView
 import com.abhinavxt.voicer.ui.WordsSheet
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import com.abhinavxt.voicer.browser.Address
+import com.abhinavxt.voicer.tts.ReadingOptions
+import com.abhinavxt.voicer.tts.ReadingSite
+import com.abhinavxt.voicer.tts.SiteVoice
+import com.abhinavxt.voicer.tts.SkipBy
+import com.abhinavxt.voicer.ui.ReadingSheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -491,7 +500,8 @@ class ScreensTest {
         fun saved() = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
         val now = saved()
         val ads = mutableListOf<Boolean>()
-        compose.setContent { VoicerTheme { BrowsingSheet(now, { ads += it }) {} } }
+        val asked = mutableListOf<String?>()
+        compose.setContent { VoicerTheme { BrowsingSheet(now, { ads += it }, { asked += now.dnsAddress }) {} } }
         picture("browsing")
         compose.onNodeWithText("Block ads").performClick()
         val list = compose.onNode(hasScrollToNodeAction())
@@ -502,5 +512,86 @@ class ScreensTest {
         compose.onNode(hasSetTextAction()).performTextInput("https://s.example.org/?q=%s")
         assertEquals("https://s.example.org/?q=%s", saved().searchAddress)
         assertEquals(listOf(false), ads)
+
+        list.performScrollToNode(hasText("Quad9"))
+        picture("dns")
+        compose.onNodeWithText("Quad9").performClick()
+        assertEquals("https://dns.quad9.net/dns-query", saved().dnsAddress)
+        list.performScrollToNode(hasText("Any server for DNS over HTTPS"))
+        compose.onNodeWithText("Any server for DNS over HTTPS").performClick()
+        assertNull("nothing typed yet", saved().dnsAddress)
+        list.performScrollToNode(hasText("Address of the server"))
+        compose.onNodeWithText("Address of the server").performTextInput("http://dns.example.org")
+        assertNull("not encrypted", saved().dnsAddress)
+        saved().run { askOwnDns("https://dns.example.org/q"); assertEquals("https://dns.example.org/q", dnsAddress) }
+        assertEquals(listOf("https://dns.quad9.net/dns-query", null, null), asked)
+    }
+
+    @Test
+    fun `what is read is chosen, and kept`() {
+        fun saved() = StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE))
+        val now = saved()
+        compose.setContent { VoicerTheme { ReadingSheet(now, { now.reading = it }) {} } }
+        picture("reading")
+        compose.onNodeWithText("Skip code").performClick()
+        compose.onNodeWithText("Skip citation marks").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("The page"))
+        compose.onNodeWithText("The page").performClick()
+        assertEquals(ReadingOptions(skipCode = true, skipCitations = false), saved().reading)
+        assertEquals(SkipBy.PAGE, saved().skipBy)
+    }
+
+    @Test
+    fun `a remembered site is given a speed of its own`() {
+        val site = object : ReadingSite {
+            override val name = "example.com"
+            override var voice: SiteVoice? = null
+        }
+        val scope = MainScope()
+        val player = SpeechPlayer(quiet, StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE)), scope) {}
+        player.site = { site }
+        val document = OpenDocument("Title", "en", listOf(Block(0, "One.")))
+        player.play(player.begin(), document.text(true), document)
+        compose.setContent { VoicerTheme { VoiceSheet(player, VoiceStore(File(context.filesDir, "v"), scope)) {} } }
+        compose.onNodeWithText("Only for example.com").assertIsOff().performClick()
+        compose.onNodeWithText("Only for example.com").assertIsOn()
+        picture("site-voice")
+        assertEquals(SiteVoice(1f, mapOf("en" to "v")), site.voice)
+    }
+
+    // From outside the app
+
+    @Test
+    fun `copied text is read, but not a password`() {
+        val said = mutableListOf<String>()
+        fun copied() = copiedText(context, { said += it }) { Address.link(it) != null }
+        val board = context.getSystemService(ClipboardManager::class.java)
+        assertNull(copied())
+        board.setPrimaryClip(ClipData.newPlainText("", "Some words"))
+        assertEquals("Some words", copied())
+        fun secret(text: String) = board.setPrimaryClip(
+            ClipData.newPlainText("", text).apply {
+                description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
+            }
+        )
+        secret("hunter2")
+        assertNull(copied())
+        secret("https://example.com/a")
+        assertEquals("https://example.com/a", copied())
+        assertEquals(2, said.size)
+    }
+
+    @Test
+    fun `every shortcut leads to something the app knows`() {
+        val parser = context.resources.getXml(R.xml.shortcuts)
+        val android = "http://schemas.android.com/apk/res/android"
+        val actions = mutableListOf<String>()
+        while (parser.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (parser.eventType != org.xmlpull.v1.XmlPullParser.START_TAG || parser.name != "intent") continue
+            actions += parser.getAttributeValue(android, "action")
+            assertEquals(ShortcutActivity::class.java.name, parser.getAttributeValue(android, "targetClass"))
+            assertEquals(context.packageName, parser.getAttributeValue(android, "targetPackage"))
+        }
+        assertEquals(Shortcut.entries.map { it.action }, actions)
     }
 }

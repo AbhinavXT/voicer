@@ -2,6 +2,7 @@ package com.abhinavxt.voicer
 
 import android.app.Application
 import android.widget.Toast
+import com.abhinavxt.voicer.backup.Backup
 import com.abhinavxt.voicer.browser.BrowseSettings
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.RememberedSites
@@ -57,7 +58,7 @@ class VoicerApp : Application() {
             CombinedTtsEngine(
                 neural, listOf(SystemTtsEngine(this, VoiceSource.GOOGLE), SystemTtsEngine(this, VoiceSource.PHONE)),
             ),
-            StoredVoiceSettings(getSharedPreferences("voice", MODE_PRIVATE)), scope, { words.all }, ::say,
+            StoredVoiceSettings(prefs("voice")), scope, { words.all }, ::say,
         ).also { player ->
             scope.launch {
                 player.state.map { it.active }.distinctUntilChanged().collect {
@@ -66,20 +67,50 @@ class VoicerApp : Application() {
             }
         }
     }
-    val browser by lazy {
-        // Finds its tables of letters in the app.
-        PDFBoxResourceLoader.init(this)
-        val kept = RememberedSites(
+    private val remembered by lazy {
+        RememberedSites(
             SealedFile(File(noBackupFilesDir, "remembered")) { SealedFile.phoneKey(SealedFile.SITES) }, scope,
             Dispatchers.IO.limitedParallelism(1), { SealedFile.destroyPhoneKey(SealedFile.SITES) }, ::say,
         )
-        Browser(this, player, kept, words, browsing, scope, ::say)
+    }
+    val browser by lazy {
+        // Finds its tables of letters in the app.
+        PDFBoxResourceLoader.init(this)
+        Browser(this, player, remembered, words, browsing, scope, ::say)
     }
 
-    val browsing by lazy { BrowseSettings(getSharedPreferences("browsing", MODE_PRIVATE)) }
-    val gestures by lazy { Gestures(getSharedPreferences("gestures", MODE_PRIVATE)) }
-    val saved by lazy { SavedLook(getSharedPreferences("look", MODE_PRIVATE)) }
+    private fun prefs(name: String) = getSharedPreferences(name, MODE_PRIVATE)
+    val browsing by lazy { BrowseSettings(prefs("browsing")) }
+    val gestures by lazy { Gestures(prefs("gestures")) }
+    val saved by lazy { SavedLook(prefs("look")) }
+    val backup by lazy {
+        Backup(
+            remembered, words, listOf("browsing", "gestures", "look", "voice").associateWith(::prefs), scope,
+            beforeRestoring = {
+                saver.cancel()
+                browser.closeEverything()
+            },
+            afterRestoring = {
+                gestures.reload()
+                saved.reload()
+                browsing.reload()
+                browser.blocker.set(browsing.blockAds)
+                browser.applyDns()
+            },
+            say = ::say,
+        )
+    }
     val lock by lazy { AppLock(this) }
+
+    /** What was copied is to be read aloud, as soon as the app is in front and may see it. */
+    var listenToCopied = false
+
+    /** "Clear everything" from outside the app. [then] is told whether the app has something to ask first. */
+    fun clear(then: (Boolean) -> Unit = {}) {
+        listenToCopied = false
+        saver.cancel()
+        browser.clearFromOutside(then)
+    }
 
     private fun say(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }

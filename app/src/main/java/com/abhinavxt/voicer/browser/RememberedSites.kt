@@ -3,6 +3,7 @@ package com.abhinavxt.voicer.browser
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.abhinavxt.voicer.tts.SiteVoice
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,6 +29,8 @@ data class RememberedSite(
     val storage: Map<String, JSONObject> = emptyMap(),
     /** Latest last. */
     val places: List<Place> = emptyList(),
+    /** How its pages are read aloud, if not like all others. */
+    val voice: SiteVoice? = null,
 ) {
     fun covers(host: String) = host == name || host.endsWith(".$name")
 
@@ -36,6 +39,7 @@ data class RememberedSite(
         if (Keep.SIGN_IN in keeps) cookies else JSONArray(),
         if (Keep.DATA in keeps) storage else emptyMap(),
         if (Keep.PAGES in keeps) places else emptyList(),
+        voice,
     )
 
     /** Where to go on: the last page that was read some way down, else the last one opened. */
@@ -73,6 +77,21 @@ class RememberedSites(
     fun set(name: String, keeps: Set<Keep>) {
         if (all.none { it.name == name }) all = all + RememberedSite(name, keeps)
         else all = all.map { if (it.name == name) it.only(keeps) else it }
+        save()
+    }
+
+    /** Null for reading the site like all others. */
+    fun setVoice(name: String, voice: SiteVoice?) {
+        if (all.none { it.name == name && it.voice != voice }) return
+        all = all.map { if (it.name == name) it.copy(voice = voice) else it }
+        save()
+    }
+
+    /** Adds sites from a backup, in place of those with the same names. Not while a private session is open. */
+    suspend fun add(sites: List<RememberedSite>) {
+        load()
+        if (sites.isEmpty()) return
+        all = all.filter { old -> sites.none { it.name == old.name } } + sites
         save()
     }
 
@@ -146,6 +165,9 @@ class RememberedSites(
                     .put("keeps", JSONArray(site.keeps.map { it.name }))
                     .put("cookies", site.cookies)
                     .put("storage", JSONObject().apply { site.storage.forEach { (origin, data) -> put(origin, data) } })
+                    .put("voice", site.voice?.let {
+                        JSONObject().put("speed", it.speed.toDouble()).put("voices", JSONObject(it.voices))
+                    })
                     .put("places", JSONArray().apply {
                         for (p in site.places) {
                             put(JSONObject().put("url", p.url).put("title", p.title).put("scroll", p.scroll))
@@ -168,6 +190,13 @@ class RememberedSites(
                 storage.keys().asSequence().associateWith { storage.getJSONObject(it) },
                 objects(site.getJSONArray("places")).map {
                     Place(it.getString("url"), it.getString("title"), it.getInt("scroll"))
+                },
+                site.optJSONObject("voice")?.let { own ->
+                    val voices = own.getJSONObject("voices")
+                    SiteVoice(
+                        own.getDouble("speed").toFloat().coerceIn(0.5f, 3f),
+                        voices.keys().asSequence().associateWith(voices::getString),
+                    )
                 },
             )
         }

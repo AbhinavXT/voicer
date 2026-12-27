@@ -201,7 +201,7 @@ fun RecordDialog(page: PageText, player: SpeechPlayer, saver: AudioSaver, onClos
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { to ->
         val content = context.contentResolver
         if (to != null && script != null) saver.save(
-            script, player.settings.speed,
+            script, page.voice?.speed ?: player.settings.speed,
             { content.openFileDescriptor(to, "rw") ?: throw IOException("it cannot be opened") },
             { DocumentsContract.deleteDocument(content, to) },
         )

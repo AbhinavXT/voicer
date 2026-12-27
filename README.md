@@ -27,12 +27,23 @@ An Android browser that is private by default and reads web pages aloud.
 - **Text only.** Shows a page without everything around it, in any size. Tap a sentence to go on from there.
 - **Says words your way.** Teach it names and abbreviations, or have words skipped. Kept encrypted, as names can tell what
   someone reads.
+- **Reads what matters.** "What is read" under Settings passes over lines of links, citation marks or code, and can read
+  what a page says its pictures show. In tables with headings, "20" is read as "Price: 20".
+- **Buttons your way.** Next and previous on headphones and in the notification move by sentence, paragraph or page.
+- **A speed and voice for one site.** For a remembered site, turn on "Only for" that site in the voice settings while it is
+  read.
 - **A voice for dialogue.** In stories, another voice can read what is in quotation marks.
 - **Saves audio.** Makes an M4A file of a page, on the phone, with a downloaded voice.
 - **Translates on the phone.** The page's text stays there. Language data comes from Mozilla, who can see which languages,
   and it stays on the phone.
 - **Blocks ads** and trackers by a list of hosts inside the app, which is never updated behind your back. It can be turned
   off for a site until Voicer is closed. Empty places where ads were may remain.
+- **Encrypted DNS**, if you choose a server for it under Settings, "Browsing". Your network can then not read the names of the
+  sites you look up, but the server can. If it cannot be reached, pages do not load, rather than asking the phone's DNS.
+- **At hand.** Hold down the app's icon for a new tab, to listen to copied text, or to clear everything. The last two are
+  also Quick Settings tiles. Clearing ends the private session at once, and asks before it forgets sites and words.
+- **Backup.** One file, encrypted with your password, takes remembered sites, words, gestures, theme and settings to another
+  phone. The app lock and downloaded voices are not in it.
 - **Browser basics.** Find in page, desktop site, links shared without tracking codes, a choice of search engine or your
   own, uploads, and downloads that are saved only where you say.
 - **Keeps reading** while you browse other pages or lock the phone, until you stop it.
@@ -47,9 +58,10 @@ Everything else is gone when the tabs close. These stay, or leave the phone, and
 
 - Remembered sites, taught words and settings, on the phone. The first two are encrypted.
 - Files you save, which other apps may be able to open. Downloaded voices and language data.
+- Backups, where you save them. They hold the sign-ins of remembered sites, protected only by the password you chose.
 - Files you pick for a page to upload are first copied to a folder only Voicer can open. The copies are deleted when the
   last tab closes, or when Voicer next starts if Android ended it.
-- What sites, the search engine and, if allowed, online voices are sent.
+- What sites, the search engine, the DNS server and, if allowed, online voices are sent.
 
 ## Build
 
@@ -74,6 +86,8 @@ makes one APK per processor type in `app/build/outputs/apk/debug`. Nearly all cu
 | Tabs, private sessions, link to the page script, queue, downloads | `browser/` |
 | Text from files | `document/` |
 | Links, text and files from other apps | `OpenActivity.kt` |
+| Shortcuts and tiles | `Shortcuts.kt` |
+| Backup, and the format of its file | `backup/` |
 | Blocked hosts | `assets/reader/hosts.txt`, used by `block.js` |
 | Sentence queue, engines, media controls | `tts/` |
 | Neural voices: list, downloads, synthesis | `tts/NeuralCatalog.kt`, `VoiceStore.kt`, `SherpaSynthesizer.kt` |

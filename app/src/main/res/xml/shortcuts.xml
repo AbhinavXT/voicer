@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_tab"
+        android:icon="@drawable/shortcut_new_tab"
+        android:shortcutShortLabel="@string/new_tab">
+        <intent
+            android:action="com.abhinavxt.voicer.NEW_TAB"
+            android:targetClass="com.abhinavxt.voicer.ShortcutActivity"
+            android:targetPackage="com.abhinavxt.voicer" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="listen"
+        android:icon="@drawable/shortcut_listen"
+        android:shortcutShortLabel="@string/listen_to_copied">
+        <intent
+            android:action="com.abhinavxt.voicer.LISTEN"
+            android:targetClass="com.abhinavxt.voicer.ShortcutActivity"
+            android:targetPackage="com.abhinavxt.voicer" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="clear"
+        android:icon="@drawable/shortcut_clear"
+        android:shortcutShortLabel="@string/clear_everything">
+        <intent
+            android:action="com.abhinavxt.voicer.CLEAR"
+            android:targetClass="com.abhinavxt.voicer.ShortcutActivity"
+            android:targetPackage="com.abhinavxt.voicer" />
+    </shortcut>
+</shortcuts>

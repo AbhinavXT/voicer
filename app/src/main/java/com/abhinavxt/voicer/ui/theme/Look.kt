@@ -100,6 +100,11 @@ class SavedLook(private val prefs: SharedPreferences) {
             .apply()
     }
 
+    /** After what is saved has been replaced from a backup. */
+    fun reload() {
+        look = load()
+    }
+
     private fun load(): Look {
         val plain = Look()
         fun <T : Enum<T>> saved(key: String, all: List<T>, or: T) =

@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.voicer.SENSITIVE
 import com.abhinavxt.voicer.browser.Address
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.PageConnection.From
@@ -51,12 +52,14 @@ fun Menu(
     onTranslate: () -> Unit,
     onRemember: () -> Unit,
     onVoice: () -> Unit,
+    onReading: () -> Unit,
     onWords: () -> Unit,
     onBrowsing: () -> Unit,
     onRemembered: () -> Unit,
     onTheme: () -> Unit,
     onGestures: () -> Unit,
     onAppLock: () -> Unit,
+    onBackup: () -> Unit,
     onClear: () -> Unit,
 ) {
     var open by remember { mutableStateOf<Part?>(null) }
@@ -133,12 +136,14 @@ fun Menu(
                 Part.SETTINGS -> {
                     back("Settings")
                     item("Voice", action = onVoice)
+                    item("What is read", action = onReading)
                     item("How words are said", action = onWords)
                     item("Browsing", action = onBrowsing)
                     item("Theme", action = onTheme)
                     item("Gestures", action = onGestures)
                     if (browser.remembered.all.isNotEmpty()) item("Remembered sites", action = onRemembered)
                     item("App lock", checked = appLock, action = onAppLock)
+                    item("Backup", action = onBackup)
                 }
             }
         }
@@ -156,6 +161,3 @@ internal fun copyLink(context: Context, url: String) {
     clip.description.extras = PersistableBundle().apply { putBoolean(SENSITIVE, true) }
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
 }
-
-/** `ClipDescription.EXTRA_IS_SENSITIVE`, which older versions of Android lack but may heed. */
-private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"

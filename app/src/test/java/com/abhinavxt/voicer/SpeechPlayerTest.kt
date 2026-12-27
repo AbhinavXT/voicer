@@ -1,8 +1,13 @@
 package com.abhinavxt.voicer
 
 import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.BlockKind
 import com.abhinavxt.voicer.tts.PageLink
 import com.abhinavxt.voicer.tts.PageText
+import com.abhinavxt.voicer.tts.ReadingOptions
+import com.abhinavxt.voicer.tts.ReadingSite
+import com.abhinavxt.voicer.tts.SiteVoice
+import com.abhinavxt.voicer.tts.SkipBy
 import com.abhinavxt.voicer.tts.Sentence
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechStatus
@@ -27,6 +32,7 @@ class SpeechPlayerTest {
     private class FakeEngine : TtsEngine {
         val spoken = mutableListOf<String>()
         val said = mutableListOf<Pair<String?, String>>()
+        val speeds = mutableListOf<Float>()
         var listener: TtsEngine.Listener? = null
         var all = listOf(
             VoiceInfo("en1", "en1", Locale.UK, false),
@@ -40,10 +46,11 @@ class SpeechPlayerTest {
             all.filter { (language == null || it.locale.language == language.language) && (allowOnline || !it.online) }
         override fun setVoice(id: String): Boolean {
             voice = id
-            return true
+            return all.any { it.id == id }
         }
         override fun speak(text: String, speed: Float, pitch: Float, listener: TtsEngine.Listener) {
             spoken += text
+            speeds += speed
             said += voice to text
             this.listener = listener
         }
@@ -64,6 +71,8 @@ class SpeechPlayerTest {
         override var pitch = 1f
         override var allowOnline = false
         override var highlightWords = true
+        override var reading = ReadingOptions()
+        override var skipBy = SkipBy.SENTENCE
         val voices = mutableMapOf<String, String>()
         override fun voiceFor(language: String) = voices[language]
         override fun setVoiceFor(language: String, voice: String) { voices[language] = voice }
@@ -316,5 +325,106 @@ class SpeechPlayerTest {
         advanceTimeBy(10_001)
         assertEquals(1f, engine.volumes.last())
         assertEquals(SpeechStatus.PAUSED, player.state.value.status)
+    }
+
+    private val table = PageText(
+        "T", "en",
+        listOf(
+            Block(0, "Apple"), Block(1, "20 or so. Not more.", column = "Price"), Block(2, "let x", kind = BlockKind.CODE),
+            Block(3, "More", kind = BlockKind.LINK), Block(4, "A tree", kind = BlockKind.IMAGE), Block(5, "End."),
+        ),
+    )
+
+    @Test
+    fun columnsAreNamedOnceAndNotMarkedOnThePage() = runTest {
+        words = listOf(Word("Price", "Cost"))
+        val player = player()
+        player.play(player.begin(), table, page)
+        engine.finish()
+        assertEquals("Cost: 20 or so.", engine.spoken.last())
+        engine.listener!!.onWord(0, 4)
+        assertEquals("the name stands nowhere in the cell", listOf(1, 0, 9, 0, 0), page.marks.last())
+        engine.listener!!.onWord(6, 8)
+        assertEquals(listOf(1, 0, 9, 0, 2), page.marks.last())
+        engine.finish()
+        assertEquals("Not more.", engine.spoken.last())
+        assertEquals("Cost: 20 or so.", player.script(table) { true }!![1].text)
+    }
+
+    @Test
+    fun whatIsPassedOverCanBeChangedWhileReading() = runTest {
+        val player = player()
+        player.play(player.begin(), table, page)
+        player.goTo(2, 0)
+        assertEquals("let x", engine.spoken.last())
+        player.setReading(ReadingOptions(skipLinks = true, skipCode = true))
+        assertEquals("the sentence is gone, so the next one is read", "End.", engine.spoken.last())
+        player.setReading(ReadingOptions(describeImages = true, nameColumns = false))
+        player.skip(-1)
+        assertEquals("Image: A tree", engine.spoken.last())
+        player.goTo(1, 0)
+        assertEquals("20 or so.", engine.spoken.last())
+    }
+
+    @Test
+    fun passingOverAllThatIsLeftStaysAtTheEnd() = runTest {
+        val player = player()
+        player.play(player.begin(), PageText("T", "en", listOf(Block(0, "One. Two."), Block(1, "x = 1", kind = BlockKind.CODE))), page)
+        player.goTo(1, 0)
+        player.setReading(ReadingOptions(skipCode = true))
+        assertEquals("Two.", engine.spoken.last())
+
+        player.setReading(ReadingOptions())
+        player.play(player.begin(), PageText("T", "en", listOf(Block(0, "x = 1", kind = BlockKind.CODE))), page)
+        player.setReading(ReadingOptions(skipCode = true))
+        assertEquals(SpeechStatus.IDLE, player.state.value.status)
+        assertEquals(1, problems.size)
+    }
+
+    @Test
+    fun buttonsGoBackByWhatWasChosen() = runTest {
+        val player = player()
+        player.play(player.begin(), text("One. Two.", "Three. Four."), page)
+        player.goTo(1, 7)
+        player.skipBack(SkipBy.SENTENCE)
+        assertEquals("Three.", engine.spoken.last())
+        player.skipBack(SkipBy.PARAGRAPH)
+        assertEquals("One.", engine.spoken.last())
+        player.goTo(1, 7)
+        player.skipBack(SkipBy.PAGE)
+        assertEquals("One.", engine.spoken.last())
+    }
+
+    @Test
+    fun aSiteCanHaveItsOwnSpeedAndVoice() = runTest {
+        val site = object : ReadingSite {
+            override val name = "example.com"
+            override var voice: SiteVoice? = null
+        }
+        val player = player()
+        player.site = { site }
+        player.play(player.begin(), text("One. Two."), page)
+        assertEquals("example.com", player.state.value.site)
+        player.setForSite(true)
+        player.setSpeed(2f)
+        player.setVoice(engine.all[1])
+        assertEquals(SiteVoice(2f, mapOf("en" to "en2")), site.voice)
+        assertEquals("the settings for all others stay", 1f to null, settings.speed to settings.voices["en"])
+        assertEquals("en2" to "One.", engine.said.last())
+        assertEquals(2f, engine.speeds.last())
+
+        player.play(player.begin(), text("Again."), page)
+        assertEquals("en2" to "Again.", engine.said.last())
+        assertEquals(2f, player.state.value.speed)
+        player.setForSite(false)
+        assertEquals("en1" to "Again.", engine.said.last())
+        assertEquals(1f, engine.speeds.last())
+
+        site.voice = SiteVoice(2f)
+        player.site = { null }
+        player.play(player.begin(), text("Elsewhere."), page)
+        assertEquals(1f, engine.speeds.last())
+        player.stop()
+        assertEquals(1f, player.speed)
     }
 }

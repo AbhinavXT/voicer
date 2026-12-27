@@ -15,6 +15,8 @@ import com.abhinavxt.voicer.document.OpenDocument
 import com.abhinavxt.voicer.document.UnreadableFile
 import com.abhinavxt.voicer.tts.PageLink
 import com.abhinavxt.voicer.tts.PageText
+import com.abhinavxt.voicer.tts.ReadingSite
+import com.abhinavxt.voicer.tts.SiteVoice
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.Words
 import kotlinx.coroutines.CompletableDeferred
@@ -93,6 +95,20 @@ class Browser(
             .build()
     )
 
+    init {
+        applyDns()
+    }
+
+    /** Asks the chosen server, over an encrypted connection, where sites are; or, if there is none, the phone. */
+    fun applyDns() {
+        val server = settings.dnsAddress
+        if (server != null) runtime.settings.setTrustedRecursiveResolverUri(server)
+        // "Only": were the phone's asked when the server fails, everybody on the way would see what for.
+        runtime.settings.setTrustedRecursiveResolverMode(
+            if (server != null) GeckoRuntimeSettings.TRR_MODE_ONLY else GeckoRuntimeSettings.TRR_MODE_OFF
+        )
+    }
+
     /** Which of their looks pages should show, if they have two. Null goes by the phone. */
     fun preferDark(dark: Boolean?) {
         runtime.settings.preferredColorScheme = when (dark) {
@@ -129,6 +145,7 @@ class Browser(
 
     init {
         player.afterwards = ::goOn
+        player.site = { pageOf(reading)?.let { siteVoice(it.url) } }
     }
 
     val blocker = Blocker(settings)
@@ -332,6 +349,29 @@ class Browser(
         words.clear()
     }
 
+    /** Whether the listener, having cleared everything from outside the app, is still to be asked about what is kept. */
+    var askToForget by mutableStateOf(false)
+        private set
+
+    /**
+     * "Clear everything" from outside the app. The session ends at once. Remembered sites and words cannot be got
+     * back, so they wait for an answer inside the app. [then] is told whether there is something to ask about.
+     */
+    fun clearFromOutside(then: (Boolean) -> Unit) {
+        closeEverything()
+        scope.launch {
+            remembered.load()
+            words.load()
+            askToForget = keepsSomething
+            if (!askToForget) notify("Everything is cleared")
+            then(askToForget)
+        }
+    }
+
+    fun asked() {
+        askToForget = false
+    }
+
     /** Whether [clearEverything] deletes more than closing Voicer would. */
     val keepsSomething get() = remembered.all.isNotEmpty() || words.all.isNotEmpty()
 
@@ -370,6 +410,21 @@ class Browser(
 
     // Reading aloud
 
+    /** The web page that something being read was taken from. */
+    private fun pageOf(link: PageLink?): PageConnection? = (link as? OpenDocument)?.source as? PageConnection ?: link as? PageConnection
+
+    private fun siteVoice(url: String): ReadingSite? {
+        val site = hostOf(url)?.let(remembered::siteFor) ?: return null
+        return object : ReadingSite {
+            override val name = site.name
+            override var voice: SiteVoice?
+                get() = remembered.all.firstOrNull { it.name == name }?.voice
+                set(value) = remembered.setVoice(name, value)
+        }
+    }
+
+    private val describeImages get() = player.settings.reading.describeImages
+
     fun listen(from: PageConnection.From) {
         val tab = current ?: return
         dropAwaited()
@@ -384,7 +439,7 @@ class Browser(
     private fun read(page: PageConnection, from: PageConnection.From) {
         val token = player.begin()
         setReading(page)
-        page.extract(from) { text ->
+        page.extract(from, describeImages) { text ->
             if (text != null) player.play(token, text, page)
             else player.cancel(token, "The page closed before it could be read")
         }
@@ -418,10 +473,9 @@ class Browser(
             return true
         }
         if (!settings.goOn) return false
-        val document = reading as? OpenDocument
-        val page = (document?.source ?: reading) as? PageConnection ?: return false
+        val page = pageOf(reading) ?: return false
         val next = page.next?.takeIf { withoutPart(it) !in trail } ?: return false
-        readWhenThere(next, readingTab, asReader = document != null)
+        readWhenThere(next, readingTab, asReader = reading is OpenDocument)
         return true
     }
 
@@ -468,7 +522,7 @@ class Browser(
         load(url, tab)
     }
 
-    private fun arrived(page: PageConnection, wanted: Awaited) = page.extract(PageConnection.From.TOP) { text ->
+    private fun arrived(page: PageConnection, wanted: Awaited) = page.extract(PageConnection.From.TOP, describeImages) { text ->
         // Without a text, the page has already been replaced by another, which will report too.
         if (awaited !== wanted || text == null) return@extract
         dropAwaited()
@@ -513,7 +567,7 @@ class Browser(
             setReading(document)
             return player.follow(document)
         }
-        page.extract(PageConnection.From.SCREEN) { text ->
+        page.extract(PageConnection.From.SCREEN, describeImages) { text ->
             when {
                 text == null || tab.page !== page -> Unit
                 text.blocks.isEmpty() -> notify("There is no text on this page")
@@ -549,6 +603,17 @@ class Browser(
     fun openText(text: String) {
         if (text.isBlank()) return notify("There is no text to read")
         show(OpenDocument(DocumentReader.shared(text)), newTab())
+    }
+
+    /** Reads out what was copied: the page, if it is a link, or else the text itself. */
+    fun listenTo(text: String) {
+        if (text.isBlank()) return notify("There is no text to read")
+        // Nothing is read any more, so the page is shown.
+        player.stop()
+        val link = Address.link(text)
+        if (link != null) return play(Queued(0, link, link, null))
+        openText(text)
+        listen(PageConnection.From.TOP)
     }
 
     private var opened = 0
@@ -640,13 +705,18 @@ class Browser(
 
     /** The current text of [tab], for making a file of it. */
     fun text(tab: Tab, answer: (PageText?) -> Unit) {
+        val voice = siteVoice(tab.url)?.voice
+        take(tab) { answer(it?.with(voice)) }
+    }
+
+    private fun take(tab: Tab, answer: (PageText?) -> Unit) {
         val document = tab.document
         when {
             document != null -> answer(document.text(fromTop = true))
             tab.pdf -> openPdf(tab) { answer(it.text(fromTop = true)) }
             // Asked anew, the page would number its text afresh while that is being marked.
             tab.page != null && reading === tab.page && player.current() != null -> answer(player.current())
-            else -> tab.page?.extract(PageConnection.From.TOP, answer) ?: notify("Wait for the page to load")
+            else -> tab.page?.extract(PageConnection.From.TOP, describeImages, answer) ?: notify("Wait for the page to load")
         }
     }
 
@@ -809,7 +879,7 @@ class Browser(
         override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String> {
             tab.title = "Page not loaded"
             if (awaited?.tab === tab) giveUp("The next page could not be loaded")
-            return GeckoResult.fromValue(ErrorPage.uri(uri.orEmpty(), error))
+            return GeckoResult.fromValue(ErrorPage.uri(uri.orEmpty(), error, settings.dnsAddress != null))
         }
     }
 

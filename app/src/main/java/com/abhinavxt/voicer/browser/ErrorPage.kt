@@ -5,9 +5,12 @@ import android.text.TextUtils
 import org.mozilla.geckoview.WebRequestError
 
 object ErrorPage {
-    fun uri(address: String, error: WebRequestError): String {
+    fun uri(address: String, error: WebRequestError, encryptedDns: Boolean = false): String {
         val reason = when (error.code) {
-            WebRequestError.ERROR_UNKNOWN_HOST -> "There is no site at this address, or you are offline."
+            WebRequestError.ERROR_UNKNOWN_HOST -> if (encryptedDns) {
+                "There is no site at this address, you are offline, or this network blocks the encrypted DNS server " +
+                    "chosen under Settings, Browsing."
+            } else "There is no site at this address, or you are offline."
             WebRequestError.ERROR_OFFLINE -> "You are offline."
             WebRequestError.ERROR_NET_TIMEOUT -> "The site took too long to answer."
             WebRequestError.ERROR_CONNECTION_REFUSED -> "The site refused the connection."

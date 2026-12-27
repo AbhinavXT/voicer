@@ -60,8 +60,8 @@ class SpeechService : Service() {
                 override fun onPlay() = player.resume()
                 override fun onPause() = player.pause()
                 override fun onStop() = player.stop()
-                override fun onSkipToNext() = player.skip(1)
-                override fun onSkipToPrevious() = player.skip(-1)
+                override fun onSkipToNext() = next()
+                override fun onSkipToPrevious() = player.skipBack(player.settings.skipBy)
                 override fun onFastForward() = player.skipParagraph(1)
                 override fun onRewind() = player.skipParagraph(-1)
             })
@@ -84,11 +84,17 @@ class SpeechService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             TOGGLE -> player.toggle()
-            PREVIOUS -> player.skip(-1)
-            NEXT -> player.skip(1)
+            PREVIOUS -> player.skipBack(player.settings.skipBy)
+            NEXT -> next()
             STOP -> player.stop()
         }
         return START_NOT_STICKY
+    }
+
+    private fun next() = when (player.settings.skipBy) {
+        SkipBy.SENTENCE -> player.skip(1)
+        SkipBy.PARAGRAPH -> player.skipParagraph(1)
+        SkipBy.PAGE -> app.browser.skipToNext()
     }
 
     private fun follow(status: SpeechStatus, saving: Boolean) {
@@ -151,11 +157,11 @@ class SpeechService : Service() {
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(action(R.drawable.ic_previous, "Previous sentence", PREVIOUS))
+            .addAction(action(R.drawable.ic_previous, player.settings.skipBy.back, PREVIOUS))
             .addAction(
                 if (paused) action(R.drawable.ic_play, "Play", TOGGLE) else action(R.drawable.ic_pause, "Pause", TOGGLE)
             )
-            .addAction(action(R.drawable.ic_next, "Next sentence", NEXT))
+            .addAction(action(R.drawable.ic_next, player.settings.skipBy.on, NEXT))
             .addAction(action(R.drawable.ic_close, "Stop", STOP))
             .setStyle(
                 Notification.MediaStyle().setMediaSession(media.sessionToken).setShowActionsInCompactView(0, 1, 2)

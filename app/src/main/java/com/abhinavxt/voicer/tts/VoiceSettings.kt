@@ -8,6 +8,8 @@ interface VoiceSettings {
     var pitch: Float
     var allowOnline: Boolean
     var highlightWords: Boolean
+    var reading: ReadingOptions
+    var skipBy: SkipBy
 
     /** The voice picked for a language, by its code ("en"). */
     fun voiceFor(language: String): String?
@@ -31,6 +33,20 @@ class StoredVoiceSettings(private val prefs: SharedPreferences) : VoiceSettings 
     override var highlightWords: Boolean
         get() = prefs.getBoolean("highlight_words", true)
         set(value) = prefs.edit().putBoolean("highlight_words", value).apply()
+
+    override var reading: ReadingOptions
+        get() = ReadingOptions(
+            prefs.getBoolean("skip_links", false), prefs.getBoolean("skip_citations", true),
+            prefs.getBoolean("skip_code", false), prefs.getBoolean("describe_images", false),
+            prefs.getBoolean("name_columns", true),
+        )
+        set(value) = prefs.edit()
+            .putBoolean("skip_links", value.skipLinks).putBoolean("skip_citations", value.skipCitations)
+            .putBoolean("skip_code", value.skipCode).putBoolean("describe_images", value.describeImages)
+            .putBoolean("name_columns", value.nameColumns).apply()
+    override var skipBy: SkipBy
+        get() = prefs.getString("skip_by", null).let { name -> SkipBy.entries.find { it.name == name } } ?: SkipBy.SENTENCE
+        set(value) = prefs.edit().putString("skip_by", value.name).apply()
 
     override fun voiceFor(language: String): String? = prefs.getString("voice_$language", null)
     override fun setVoiceFor(language: String, voice: String) =

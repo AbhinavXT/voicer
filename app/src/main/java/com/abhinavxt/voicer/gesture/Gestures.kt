@@ -33,6 +33,12 @@ class Gestures(private val prefs: SharedPreferences) {
     var all by mutableStateOf(prefs.getString("all", null)?.let(::decode) ?: DEFAULTS)
         private set
 
+    /** After what is saved has been replaced from a backup. */
+    fun reload() {
+        on = prefs.getBoolean("on", true)
+        all = prefs.getString("all", null)?.let(::decode) ?: DEFAULTS
+    }
+
     fun switch(on: Boolean) {
         this.on = on
         prefs.edit().putBoolean("on", on).apply()

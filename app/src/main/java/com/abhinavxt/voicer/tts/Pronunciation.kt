@@ -11,6 +11,17 @@ class Said(val text: String, private val changes: List<Change>) {
     /** The place in the sentence of the words [from, to) of [text], for marking them. */
     fun range(from: Int, to: Int): IntRange = place(from, false) until place(to, true)
 
+    /** The same with [label] said first, which stands nowhere in the sentence. */
+    fun after(label: String): Said {
+        if (label.isEmpty()) return this
+        val first = "$label: "
+        return Said(
+            first + text,
+            listOf(Change(0, 0, 0, first.length)) +
+                changes.map { it.copy(saidStart = it.saidStart + first.length, saidEnd = it.saidEnd + first.length) },
+        )
+    }
+
     private fun place(at: Int, end: Boolean): Int {
         var shift = 0
         for (change in changes) {

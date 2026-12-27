@@ -1,6 +1,7 @@
 package com.abhinavxt.voicer.browser
 
 import com.abhinavxt.voicer.tts.Block
+import com.abhinavxt.voicer.tts.BlockKind
 import com.abhinavxt.voicer.tts.PageLink
 import com.abhinavxt.voicer.tts.PageText
 import com.abhinavxt.voicer.tts.Sentence
@@ -12,7 +13,7 @@ import org.mozilla.geckoview.WebExtension
  * One document's page script (assets/reader). Outlives the document, and can come back to life when the
  * document is restored by the Back button.
  */
-class PageConnection(val docId: String, var port: WebExtension.Port?, private val url: String = "") : PageLink {
+class PageConnection(val docId: String, var port: WebExtension.Port?, val url: String = "") : PageLink {
     enum class From(val id: String) { TOP("top"), SCREEN("screen"), SELECTION("selection") }
 
     /** Where the page's link to the next page or chapter leads, as of when its text was last asked for. */
@@ -22,8 +23,11 @@ class PageConnection(val docId: String, var port: WebExtension.Port?, private va
     private var lastRequest = 0
     private val waiting = mutableMapOf<Int, (JSONObject?) -> Unit>()
 
-    /** Answers null if the page goes away first. */
-    fun extract(from: From, answer: (PageText?) -> Unit) = ask("extract", { put("from", from.id) }) { reply ->
+    /** With [images], also what the page says its pictures show. Answers null if the page goes away first. */
+    fun extract(from: From, images: Boolean, answer: (PageText?) -> Unit) = ask("extract", {
+        put("from", from.id)
+        put("images", images)
+    }) { reply ->
         if (reply != null) next = nextFrom(reply)
         answer(reply?.let {
             PageText(
@@ -88,6 +92,15 @@ class PageConnection(val docId: String, var port: WebExtension.Port?, private va
 
     private fun blocks(array: JSONArray) = List(array.length()) {
         val block = array.getJSONObject(it)
-        Block(block.getInt("id"), block.getString("text"), block.optBoolean("heading"))
+        Block(
+            block.getInt("id"), block.getString("text"), block.optBoolean("heading"),
+            when (block.optString("kind")) {
+                "link" -> BlockKind.LINK
+                "code" -> BlockKind.CODE
+                "image" -> BlockKind.IMAGE
+                else -> BlockKind.TEXT
+            },
+            block.optString("column"),
+        )
     }
 }

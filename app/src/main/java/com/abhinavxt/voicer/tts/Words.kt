@@ -42,6 +42,16 @@ class Words(
         save()
     }
 
+    suspend fun load() = loading.join()
+
+    /** Adds words from a backup, in place of those written the same. */
+    suspend fun add(words: List<Word>) {
+        load()
+        if (words.isEmpty()) return
+        all = all.filter { old -> words.none { it.written.equals(old.written, ignoreCase = true) } } + words
+        save()
+    }
+
     fun remove(word: Word) {
         // Were they still being read, the file would lack the others.
         scope.launch {
@@ -78,7 +88,7 @@ class Words(
         }
     }
 
-    private companion object {
+    internal companion object {
         fun encode(words: List<Word>) = JSONArray().apply {
             for (word in words) put(JSONObject().put("written", word.written).put("said", word.said))
         }.toString()

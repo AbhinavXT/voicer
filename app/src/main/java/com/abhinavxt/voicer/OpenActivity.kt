@@ -29,14 +29,10 @@ class OpenActivity : Activity() {
             file?.scheme == "content" -> open(app, file)
             text == null -> refuse()
             // Browsers share a page as its address, often after its title. Anything longer is meant as a text.
-            intent.action == Intent.ACTION_SEND && isLink(text.toString()) -> app.browser.newTab(Address.find(text.toString()))
+            intent.action == Intent.ACTION_SEND && Address.link(text.toString()) != null ->
+                app.browser.newTab(Address.link(text.toString()))
             else -> app.browser.openText(text.toString())
         }
-    }
-
-    private fun isLink(text: String): Boolean {
-        val link = Address.find(text) ?: return false
-        return text.length - link.length < 200 && text.lines().count { it.isNotBlank() } <= 3
     }
 
     @Suppress("DEPRECATION")

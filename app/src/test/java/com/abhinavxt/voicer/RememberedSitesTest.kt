@@ -4,6 +4,7 @@ import com.abhinavxt.voicer.browser.Keep
 import com.abhinavxt.voicer.browser.Place
 import com.abhinavxt.voicer.browser.RememberedSites
 import com.abhinavxt.voicer.browser.SealedFile
+import com.abhinavxt.voicer.tts.SiteVoice
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -149,5 +150,20 @@ class RememberedSitesTest {
     fun `a file from before there was a choice holds everything`() {
         val old = """{"sites":[{"name":"example.com","cookies":[],"storage":{},"places":[]}]}"""
         assertEquals(all, RememberedSites.decode(old).single().keeps)
+    }
+
+    @Test
+    fun `a site's own voice is kept with it, whatever else is`() = runTest {
+        val sites = open()
+        val voice = SiteVoice(1.5f, mapOf("en" to "piper-ryan"))
+        sites.set("example.com", all)
+        sites.setVoice("example.com", voice)
+        sites.setVoice("other.org", voice)
+        sites.set("example.com", setOf(Keep.PAGES))
+        advanceUntilIdle()
+        assertEquals(voice, open().apply { load() }.all.single().voice)
+        sites.setVoice("example.com", null)
+        advanceUntilIdle()
+        assertNull(open().apply { load() }.all.single().voice)
     }
 }

@@ -103,6 +103,7 @@ def main():
         driver.install_addon(extension(), temporary=True)
         article(driver, base)
         plain(driver, base)
+        data(driver, base)
         chapter(driver, base)
         late(driver, base)
         place(driver, base)
@@ -175,6 +176,30 @@ def plain(driver, base):
     page = Page(driver, base + "/menu.html")
     got = page.ask(1, type="extract", **{"from": "screen"})
     assert [b["text"] for b in got["blocks"]] == ["Soup of the day", "Bread", "From the shadow"], got
+
+
+def data(driver, base):
+    """Cells know their column, and the app is told what is code, a line of links or a picture."""
+    page = Page(driver, base + "/data.html")
+    got = page.ask(1, type="extract", **{"from": "top"})["blocks"]
+    assert all(b.get("kind") != "image" for b in got), got
+    cells = [(b["text"], b.get("column", "")) for b in got]
+    at = cells.index(("Apple", ""))
+    assert cells[at:at + 5] == [("Apple", ""), ("20", "Price"), ("Up", "Change"), ("again", ""), ("Pear", "Name")], cells
+    assert ("30", "Price") in cells and ("Only for looks", "") in cells, cells
+    kinds = {b["text"]: b.get("kind") for b in got}
+    assert kinds["let price = 20;"] == "code" and kinds["More prices"] == "link" and kinds["Pear"] is None, kinds
+    assert any("smile stays inside" in t for t in kinds), kinds
+
+    got = page.ask(2, type="extract", images=True, **{"from": "top"})["blocks"]
+    assert [b["text"] for b in got if b.get("kind") == "image"] == ["A frozen orchard"], got
+    picture = next(b["id"] for b in got if b.get("kind") == "image")
+    page.send(type="highlight", block=picture, start=0, end=8, wordStart=0, wordEnd=0, scroll=True)
+    assert page.painted()["voicer-sentence"] == "", page.painted()
+    assert page.ask(3, type="more")["blocks"] == []
+    driver.execute_script("getSelection().selectAllChildren(document.querySelector('figcaption'))")
+    got = page.ask(4, type="extract", images=True, **{"from": "selection"})
+    assert got["blocks"][got["startBlock"]]["text"] == "By a reader", got
 
 
 def chapter(driver, base):

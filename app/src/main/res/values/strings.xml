@@ -2,4 +2,9 @@
 <resources>
     <string name="app_name">Voicer</string>
     <string name="listen">Listen in Voicer</string>
+    <string name="new_tab">New tab</string>
+    <string name="listen_to_copied">Listen to copied text</string>
+    <string name="clear_everything">Clear everything</string>
+    <!-- Among the tiles of other apps, it must say what is cleared. -->
+    <string name="clear_voicer">Clear Voicer</string>
 </resources>

@@ -17,20 +17,53 @@ enum class SearchEngine(val label: String, val detail: String, val address: Stri
     OWN("Your own", "Such as a SearXNG server you trust", ""),
 }
 
+/** Who is asked where a site is. The names are saved, so they must not change. */
+enum class Dns(val label: String, val detail: String, val address: String) {
+    PHONE("The phone's", "Usually your internet provider's, which can see the name of every site you open", ""),
+    QUAD9("Quad9", "A Swiss foundation. Refuses addresses known to be harmful", "https://dns.quad9.net/dns-query"),
+    MULLVAD("Mullvad", "From a Swedish VPN provider. Needs no account", "https://dns.mullvad.net/dns-query"),
+    CLOUDFLARE("Cloudflare", "A large American network that also serves many sites", "https://cloudflare-dns.com/dns-query"),
+    OWN("Your own", "Any server for DNS over HTTPS", ""),
+}
+
 /** How to browse. Like the voice settings, they say nothing about what was visited. */
 class BrowseSettings(private val prefs: SharedPreferences) {
-    var search by mutableStateOf(SearchEngine.entries.find { it.name == prefs.getString("search", null) } ?: SearchEngine.DUCKDUCKGO)
+    var search by mutableStateOf(SearchEngine.DUCKDUCKGO)
         private set
-    var ownSearch by mutableStateOf(prefs.getString("own_search", null).orEmpty())
+    var ownSearch by mutableStateOf("")
         private set
-    var blockAds by mutableStateOf(prefs.getBoolean("block_ads", true))
+    var blockAds by mutableStateOf(true)
         private set
     /** At the end of a page, read the one its "Next" link leads to. */
-    var goOn by mutableStateOf(prefs.getBoolean("go_on", true))
+    var goOn by mutableStateOf(true)
         private set
     /** Of the text in the reader, relative to the usual. */
-    var textSize by mutableFloatStateOf(prefs.getFloat("text_size", 1f))
+    var textSize by mutableFloatStateOf(1f)
         private set
+
+    var dns by mutableStateOf(Dns.PHONE)
+        private set
+    var ownDns by mutableStateOf("")
+        private set
+
+    init {
+        reload()
+    }
+
+    /** Also after what is saved has been replaced from a backup. */
+    fun reload() {
+        search = SearchEngine.entries.find { it.name == prefs.getString("search", null) } ?: SearchEngine.DUCKDUCKGO
+        ownSearch = prefs.getString("own_search", null).orEmpty()
+        blockAds = prefs.getBoolean("block_ads", true)
+        goOn = prefs.getBoolean("go_on", true)
+        textSize = prefs.getFloat("text_size", 1f)
+        dns = Dns.entries.find { it.name == prefs.getString("dns", null) } ?: Dns.PHONE
+        ownDns = prefs.getString("own_dns", null).orEmpty()
+    }
+
+    /** The server to ask; null for the phone's. */
+    val dnsAddress: String?
+        get() = if (dns == Dns.OWN) ownDns.takeIf(::isDnsAddress) else dns.address.ifEmpty { null }
 
     val searchAddress: String
         get() = if (search == SearchEngine.OWN && isSearchAddress(ownSearch)) ownSearch
@@ -44,6 +77,17 @@ class BrowseSettings(private val prefs: SharedPreferences) {
     fun setOwn(address: String) {
         ownSearch = address.trim()
         prefs.edit().putString("own_search", ownSearch).apply()
+    }
+
+    /** Takes effect with [Browser.applyDns]. */
+    fun askDns(server: Dns) {
+        dns = server
+        prefs.edit().putString("dns", server.name).apply()
+    }
+
+    fun askOwnDns(address: String) {
+        ownDns = address.trim()
+        prefs.edit().putString("own_dns", ownDns).apply()
     }
 
     fun blockAds(on: Boolean) {
@@ -62,6 +106,7 @@ class BrowseSettings(private val prefs: SharedPreferences) {
     }
 
     companion object {
+        fun isDnsAddress(address: String) = Regex("""https://[^\s/@?#]+(/\S*)?""").matches(address.trim())
         fun isSearchAddress(address: String) = Regex("""https?://[^\s/]+\S*%s\S*""").matches(address.trim())
     }
 }

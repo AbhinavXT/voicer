@@ -90,6 +90,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.voicer.R
+import com.abhinavxt.voicer.backup.Backup
 import com.abhinavxt.voicer.browser.Address
 import com.abhinavxt.voicer.browser.Browser
 import com.abhinavxt.voicer.browser.PageConnection.From
@@ -124,6 +125,7 @@ fun BrowserScreen(
     onListen: (From) -> Unit,
     appLock: Boolean,
     onAppLock: () -> Unit,
+    backup: Backup,
 ) {
     val tab = browser.current
     val speech by player.state.collectAsState()
@@ -135,6 +137,8 @@ fun BrowserScreen(
     var showGestures by remember { mutableStateOf(false) }
     var showBrowsing by remember { mutableStateOf(false) }
     var showWords by remember { mutableStateOf(false) }
+    var showReading by remember { mutableStateOf(false) }
+    var showBackup by rememberSaveable { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     /** The tab to look for words in, and to translate. */
     var finding by remember { mutableStateOf<Tab?>(null) }
@@ -158,6 +162,13 @@ fun BrowserScreen(
         }
     }
 
+    // Cleared from outside the app.
+    LaunchedEffect(browser.askToForget) {
+        if (!browser.askToForget) return@LaunchedEffect
+        asking = Asking.ClearAll
+        browser.asked()
+    }
+
     HideSystemBars(fullScreen)
     BackHandler(enabled = browser.canGoBack) { browser.back() }
     BackHandler(enabled = editing) { editing = false }
@@ -171,8 +182,7 @@ fun BrowserScreen(
             browser, tab,
             // While something is read, the button would lose the listener's place. Stop comes first.
             canListen = canListen,
-            // The setting changes only in the voice sheet.
-            speed = if (speech.active) remember(showVoice) { player.settings.speed } else null,
+            speed = if (speech.active) speech.speed else null,
             onListen = onListen,
             onTabs = { showTabs = true },
             onVoice = { showVoice = true },
@@ -194,12 +204,14 @@ fun BrowserScreen(
                     else if (tab != null) scope.launch { browser.siteName(tab)?.let { asking = Asking.Remember(it, null) } }
                 },
                 onVoice = { showVoice = true },
+                onReading = { showReading = true },
                 onWords = { showWords = true },
                 onBrowsing = { showBrowsing = true },
                 onRemembered = { showRemembered = true },
                 onTheme = { showTheme = true },
                 onGestures = { showGestures = true },
                 onAppLock = onAppLock,
+                onBackup = { showBackup = true },
                 onClear = onClear,
             )
         }
@@ -320,7 +332,9 @@ fun BrowserScreen(
     if (showTheme) ThemeSheet(saved.look, saved::change) { showTheme = false }
     if (showGestures) GesturesSheet(gestures) { showGestures = false }
     if (showVoice) VoiceSheet(player, voices) { showVoice = false }
-    if (showBrowsing) BrowsingSheet(browser.settings, browser.blocker::set) { showBrowsing = false }
+    if (showBrowsing) BrowsingSheet(browser.settings, browser.blocker::set, browser::applyDns) { showBrowsing = false }
+    if (showReading) ReadingSheet(player.settings, player::setReading) { showReading = false }
+    if (showBackup) BackupSheet(backup) { showBackup = false }
     if (showWords) WordsSheet(words.all, words::set, words::remove) { showWords = false }
     if (showQueue) {
         QueueSheet(
