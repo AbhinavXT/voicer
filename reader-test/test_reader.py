@@ -101,6 +101,8 @@ def main():
         driver.install_addon(extension(), temporary=True)
         article(driver, base)
         plain(driver, base)
+        chapter(driver, base)
+        late(driver, base)
     finally:
         driver.quit()
     print("reader: all checks passed")
@@ -168,6 +170,27 @@ def plain(driver, base):
     page = Page(driver, base + "/menu.html")
     got = page.ask(1, type="extract", **{"from": "screen"})
     assert [b["text"] for b in got["blocks"]] == ["Soup of the day", "Bread", "From the shadow"], got
+
+
+def chapter(driver, base):
+    """Short lines count as much as the blurb above them, whatever the page calls the element around them."""
+    page = Page(driver, base + "/chapter.html")
+    got = page.ask(1, type="extract", **{"from": "top"})
+    texts = [b["text"] for b in got["blocks"]]
+    assert texts[0] == "Chapter 9" and len(texts) == 42 and texts[-1] == "“Line 40, she said.”", texts
+
+
+def late(driver, base):
+    """Text that comes after the page is waited for, and reading survives the page being drawn anew."""
+    page = Page(driver, base + "/late.html")
+    got = page.ask(1, type="extract", **{"from": "top"})
+    texts = [b["text"] for b in got["blocks"]]
+    assert len(texts) == 5 and texts[-1].startswith("Paragraph 3"), texts
+    driver.execute_script("dispatchEvent(new Event('redraw'))")
+    page.send(type="highlight", block=3, start=0, end=11, wordStart=0, wordEnd=0, scroll=False)
+    assert page.painted()["voicer-sentence"] == "Paragraph 2", page.painted()
+    got = page.ask(2, type="more")
+    assert [(b["id"], b["text"][:11]) for b in got["blocks"]] == [(5, "Paragraph 4")], got
 
 
 main()

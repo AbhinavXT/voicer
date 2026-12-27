@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Late</title></head>
+<body><header>Site name</header><div id="app"><h1>The title</h1><p>By a writer</p></div>
+<script>
+const say = (n) => `<p>Paragraph ${n} of an article that a script fetched only after the page itself had finished loading, as many sites do.</p>`;
+const head = "<h1>The title</h1><p>By a writer</p>";
+setTimeout(() => { app.innerHTML = head + say(1) + say(2) + say(3); }, 1200);
+addEventListener("redraw", () => { app.innerHTML = head + say(1) + say(2) + say(3) + say(4); });
+</script></body></html>

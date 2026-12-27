@@ -16,28 +16,44 @@ const VoicerExtract = (() => {
     "navigation", "menu", "menubar", "toolbar", "dialog", "alertdialog", "banner", "complementary", "contentinfo",
     "search", "tablist", "button", "tooltip",
   ]);
-  // Whole class or id tokens that name page furniture. Ignored when the element holds most of the page's text.
-  const FURNITURE = /^(comments?|comment-?(list|section|area|respond)|respond|disqus(_thread)?|sidebar|related(-posts?|-articles?)?|recommended|share|sharing|social(-share|-links)?|sharedaddy|cookie(-banner|-notice|-consent)?|consent|newsletter|advert(isement)?s?|ads?|promo|breadcrumbs?|pagination|toc|mw-editsection|reference|references|navbox|noprint)$/i;
+  // Whole class or id tokens that name page furniture.
+  const FURNITURE = /^(sidebar|related(-posts?|-articles?)?|recommended|share|sharing|social(-share|-links)?|sharedaddy|cookie(-banner|-notice|-consent)?|consent|newsletter|advert(isement)?s?|ads?|promo|breadcrumbs?|pagination|toc|mw-editsection|reference|references|navbox|noprint)$/i;
+  const COMMENTS = /^(comments?|comment-?(list|section|area|respond)|respond|disqus(_thread)?)$/i;
   const HEADING = /^H[1-6]$/;
+  /** How far above its main element an article's other parts are looked for: an advert may split it in two. */
+  const NEAR = 5;
   const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 
-  function isFurniture(el, pageLength) {
-    const tokens = [...el.classList];
-    if (el.id) tokens.push(el.id);
-    if (!tokens.some((t) => FURNITURE.test(t))) return false;
-    return (el.textContent || "").length < pageLength / 2;
+  /**
+   * How much of the page's visible prose each element holds. What looks like furniture by its name may
+   * hold the article: sites put role=dialog or aria-hidden around the page, or "share" on its wrapper.
+   */
+  function measure() {
+    const held = new Map();
+    let total = 0;
+    for (const block of collect(document.body, null)) {
+      const length = prose(block);
+      total += length;
+      for (let el = block.owner; el; el = parentOf(el)) held.set(el, (held.get(el) || 0) + length);
+    }
+    return { of: (el) => held.get(el) || 0, total };
   }
 
-  function skipped(el, style, pageLength, everything) {
+  function skipped(el, style, weights) {
     if (NOT_TEXT.has(el.tagName.toUpperCase()) || style.display === "none") return true;
-    if (everything) return false;
-    if (NOT_ARTICLE.has(el.tagName) || el.getAttribute("aria-hidden") === "true") return true;
-    const role = el.getAttribute("role");
-    if (role && SKIP_ROLES.has(role)) return true;
-    // A HEADER belongs to the site unless it sits in the article, where it holds the title.
-    if (el.tagName === "HEADER" && !el.closest("article, main, [role=main]")) return true;
-    if (el === document.body || el === document.documentElement) return false;
-    return isFurniture(el, pageLength);
+    if (!weights || el === document.body || el === document.documentElement) return false;
+    const names = el.id ? [...el.classList, el.id] : [...el.classList];
+    // Comments may outweigh the article, so they are read only on a page with next to nothing else.
+    if (names.some((n) => COMMENTS.test(n))) return weights.total - weights.of(el) > 500;
+    // Text hidden from screen readers is a copy or an ornament, or else the whole page behind a notice.
+    if (el.getAttribute("aria-hidden") === "true") return weights.of(el) <= weights.total * 0.2;
+    const tagged = NOT_ARTICLE.has(el.tagName) ||
+      // A HEADER belongs to the site unless it sits in the article, where it holds the title.
+      (el.tagName === "HEADER" && !el.closest("article, main, [role=main]"));
+    if (tagged) return weights.of(el) <= weights.total * 0.8;
+    // Roles and names are given more loosely than tags, so holding half the text outweighs them.
+    const named = SKIP_ROLES.has(el.getAttribute("role")) || names.some((n) => FURNITURE.test(n));
+    return named && weights.of(el) <= weights.total * 0.5;
   }
 
   function childrenOf(el) {
@@ -49,10 +65,9 @@ const VoicerExtract = (() => {
     return (shadow || el).childNodes;
   }
 
-  /** All text blocks under [root]; menus, footers, comments and the like only if [everything]. */
-  function collect(root, everything = false) {
+  /** All text blocks under [root]; menus, footers, comments and the like too if [weights] is null. */
+  function collect(root, weights = measure()) {
     const blocks = [];
-    const pageLength = (document.body.textContent || "").length;
     let current = null;
 
     function flush() {
@@ -101,7 +116,7 @@ const VoicerExtract = (() => {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       if (node.tagName === "BR") { flush(); return; }
       const style = getComputedStyle(node);
-      if (skipped(node, style, pageLength, everything)) return;
+      if (skipped(node, style, weights)) return;
       const inline = style.display.startsWith("inline") || style.display === "contents" || style.display.startsWith("ruby");
       if (!inline) flush();
       const nextOwner = inline ? owner : node;
@@ -119,8 +134,14 @@ const VoicerExtract = (() => {
     return block.linkLength / Math.max(1, block.text.length);
   }
 
-  function isProse(block) {
-    return block.text.length >= (CJK.test(block.text) ? 20 : 60) && linkShare(block) < 0.4;
+  /**
+   * What a block says about where the article is. Long paragraphs say most, but short ones must count too: in a
+   * chapter told in dialogue there may be no others, and its blurb would pass for the article.
+   */
+  function prose(block) {
+    if (linkShare(block) >= 0.4) return 0;
+    const long = block.text.length >= (CJK.test(block.text) ? 20 : 60);
+    return block.text.length * (long ? 1 : 0.3);
   }
 
   function parentOf(el) {
@@ -132,9 +153,10 @@ const VoicerExtract = (() => {
     const weight = new Map();
     let total = 0;
     for (const block of blocks) {
-      if (!isProse(block)) continue;
-      total += block.text.length;
-      for (let el = block.owner; el; el = parentOf(el)) weight.set(el, (weight.get(el) || 0) + block.text.length);
+      const amount = prose(block);
+      if (!amount) continue;
+      total += amount;
+      for (let el = block.owner; el; el = parentOf(el)) weight.set(el, (weight.get(el) || 0) + amount);
     }
     if (total < 200) return null;
     let best = null;
@@ -151,18 +173,32 @@ const VoicerExtract = (() => {
     return false;
   }
 
-  /** The blocks worth reading aloud, in page order, and the element they came from. */
+  /** The blocks in [root], and the long paragraphs near it that look like the ones in it. */
+  function withParts(all, root) {
+    let near = root;
+    for (let i = 0; i < NEAR && parentOf(near) && near !== document.body; i++) near = parentOf(near);
+    const look = (b) => `${b.owner.tagName}.${b.owner.className}`;
+    const counts = new Map();
+    for (const b of all) {
+      if (prose(b) && isInside(b.owner, root)) counts.set(look(b), (counts.get(look(b)) || 0) + prose(b));
+    }
+    const usual = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    return all.filter((b) => isInside(b.owner, root) ||
+      (prose(b) >= 80 && linkShare(b) < 0.25 && look(b) === usual && isInside(b.owner, near)));
+  }
+
+  /** The blocks worth reading aloud, in page order. [found]: is there an article, or just whatever the page has? */
   function readable() {
     const all = collect(document.body);
     const root = mainElement(all);
-    if (!root) return { root: document.body, blocks: all };
-    const inside = all.filter((b) => isInside(b.owner, root));
+    if (!root) return { found: false, blocks: all };
+    const inside = withParts(all, root);
     const kept = inside.filter((b) => linkShare(b) < 0.9 || HEADING.test(b.owner.tagName) || b.owner.tagName === "P");
     if (!kept.some((b) => b.owner.tagName === "H1")) {
       const title = all.slice(0, all.indexOf(inside[0])).filter((b) => b.owner.tagName === "H1").pop();
       if (title) kept.unshift(title);
     }
-    return { root, blocks: kept };
+    return { found: true, blocks: kept };
   }
 
   /** Text nodes and offsets of character [index] of the block's text. */
@@ -209,5 +245,5 @@ const VoicerExtract = (() => {
     return -1;
   }
 
-  return { readable, collect, isInside, rangeOf, offsetAfter };
+  return { readable, collect, rangeOf, offsetAfter };
 })();

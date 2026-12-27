@@ -7,9 +7,11 @@
 (() => {
   const docId = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(36)).join("");
   let port = null;
-  let root = null;
   let blocks = [];
+  /** Reading started from a selection outside the article, so it goes through everything on the page. */
+  let everything = false;
   let lastUserScroll = 0;
+  let lastRedraw = 0;
 
   function connect() {
     const p = browser.runtime.connectNative("browser");
@@ -46,21 +48,32 @@
     return declared;
   }
 
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  /** The page's text. Pages often show their frame first and fetch the article after it, so little text is waited on. */
+  async function readableSoon() {
+    let result = VoicerExtract.readable();
+    for (let i = 0; i < 6 && !result.found; i++) {
+      await sleep(400);
+      result = VoicerExtract.readable();
+    }
+    return result.blocks;
+  }
+
   async function extract({ requestId, from }) {
     let start = { block: 0, offset: 0 };
     try {
       // Read the selection first: nothing below may be allowed to disturb it.
       const selection = getSelection();
       const selected = from === "selection" && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
-      const found = VoicerExtract.readable();
-      root = found.root;
-      blocks = found.blocks;
+      everything = false;
+      blocks = selected ? VoicerExtract.readable().blocks : await readableSoon();
       if (selected) {
         let at = startAt(selected);
         if (!at) {
           // The selection is outside the article: read on from there through everything on the page.
-          root = document.body;
-          blocks = VoicerExtract.collect(document.body, true);
+          everything = true;
+          blocks = VoicerExtract.collect(document.body, null);
           at = startAt(selected);
         }
         start = at || start;
@@ -68,7 +81,6 @@
         start = startOnScreen();
       }
     } catch (e) {
-      root = null;
       blocks = [];
     }
     const lang = await detectLanguage();
@@ -101,23 +113,33 @@
     return { block: 0, offset: 0 };
   }
 
-  /** Blocks that have appeared after the last known one, such as an endless page loading on. */
-  function more({ requestId }) {
-    const added = [];
+  /**
+   * The blocks that now follow the last known one: an endless page has loaded on, or the article came after its
+   * summary. The page may have been drawn anew meanwhile, so known text is recognised by its words too.
+   */
+  function added() {
+    const now = everything ? VoicerExtract.collect(document.body, null) : VoicerExtract.readable().blocks;
+    const nodes = new Set(blocks.flatMap((b) => b.parts.map((p) => p.node)));
+    const texts = new Set(blocks.map((b) => b.text));
+    const known = (b) => nodes.has(b.node) || texts.has(b.text);
+    let last = now.length - 1;
+    while (last >= 0 && !known(now[last])) last--;
+    // Nothing known is left: this is another page.
+    return last < 0 ? [] : now.slice(last + 1);
+  }
+
+  async function more({ requestId }) {
+    let fresh = [];
     try {
-      const last = blocks[blocks.length - 1];
-      if (root && root.isConnected && last && last.node.isConnected) {
-        const known = new Set(blocks.flatMap((b) => b.parts.map((p) => p.node)));
-        for (const block of VoicerExtract.collect(document.body)) {
-          if (known.has(block.node) || !VoicerExtract.isInside(block.owner, root)) continue;
-          if (!(last.node.compareDocumentPosition(block.node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-          if (block.linkLength / block.text.length >= 0.9) continue;
-          added.push({ id: blocks.length, text: block.text });
-          blocks.push(block);
-        }
+      // Many pages load on only when their end comes into view, and take a moment.
+      for (let i = 0; i < 4 && !fresh.length; i++) {
+        if (i > 0) await sleep(500);
+        fresh = added();
       }
     } catch (e) { /* The page is in flux: there is simply nothing more. */ }
-    reply({ type: "more", requestId, blocks: added });
+    const answer = fresh.map((block, i) => ({ id: blocks.length + i, text: block.text }));
+    blocks.push(...fresh);
+    reply({ type: "more", requestId, blocks: answer });
   }
 
   function paint(name, range) {
@@ -127,12 +149,29 @@
   }
 
   function highlight({ block, start, end, wordStart, wordEnd, scroll }) {
-    const b = blocks[block];
+    let b = blocks[block];
     if (!b) return;
+    if (!b.node.isConnected) b = redrawn(block) || b;
     const sentence = VoicerExtract.rangeOf(b, start, end);
     paint("voicer-sentence", sentence);
     paint("voicer-word", wordEnd > wordStart ? VoicerExtract.rangeOf(b, wordStart, wordEnd) : null);
     if (scroll && sentence) follow(sentence);
+  }
+
+  /** The block as it stands in the page now, if the page has replaced the elements it came from. */
+  function redrawn(index) {
+    if (Date.now() - lastRedraw < 1000) return null;
+    lastRedraw = Date.now();
+    const now = VoicerExtract.collect(document.body, null);
+    let from = 0;
+    for (let i = 0; i < blocks.length; i++) {
+      if (blocks[i].node.isConnected) continue;
+      const at = now.findIndex((b, j) => j >= from && b.text === blocks[i].text);
+      if (at < 0) continue;
+      blocks[i] = now[at];
+      from = at + 1;
+    }
+    return blocks[index];
   }
 
   /** Keeps the sentence on screen, unless the reader has just scrolled somewhere else. */
