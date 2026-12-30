@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Voicer page reader",
-  "version": "1.3",
+  "version": "1.4",
   "browser_specific_settings": { "gecko": { "id": "reader@voicer" } },
   "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "cookies", "publicSuffix", "webRequest", "webRequestBlocking", "<all_urls>"],
   "background": { "scripts": ["remember.js", "block.js"] },

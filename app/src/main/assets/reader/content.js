@@ -28,11 +28,19 @@
       case "extract": extract(message); break;
       case "more": more(message); break;
       case "language": detectLanguage().then((lang) => reply({ type: "language", requestId: message.requestId, lang })); break;
+      case "stopped": stopped(message); break;
       case "highlight": highlight(message); break;
       case "clear": clear(); break;
       case "keepPlace": VoicerPlace.start(reply, message.scroll); break;
       case "dropPlace": VoicerPlace.stop(); break;
     }
+  }
+
+  /** What of this page was stopped, as block.js knows. */
+  async function stopped({ requestId }) {
+    let urls = [];
+    try { urls = await browser.runtime.sendMessage({ stopped: true }) || []; } catch (e) { /* Nobody has kept count. */ }
+    reply({ type: "stopped", requestId, urls });
   }
 
   function reply(message) {

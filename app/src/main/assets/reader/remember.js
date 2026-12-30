@@ -36,15 +36,43 @@
 
   /** The remembered site a cookie is for: the one it was set by, or the one it was set under. */
   function ownerOf(cookie) {
-    const top = cookie.partitionKey && cookie.partitionKey.topLevelSite;
-    const host = top ? new URL(top).hostname : cookie.domain.replace(/^\./, "");
+    const host = hostOf(cookie);
     for (const site of sites) if (within(host, site)) return site;
     return null;
   }
 
+  function hostOf(cookie) {
+    const top = cookie.partitionKey && cookie.partitionKey.topLevelSite;
+    return top ? new URL(top).hostname : cookie.domain.replace(/^\./, "");
+  }
+
+  const allCookies = () => browser.cookies.getAll({ storeId: STORE, partitionKey: {}, firstPartyDomain: null });
+
+  /**
+   * Deletes a site's cookies from the private session, which the browser engine does not do for one site alone. The
+   * answer names the site only if none is left.
+   */
+  async function signOut({ site, requestId }) {
+    let left = true;
+    try {
+      for (const origin of [...seeds.keys()]) if (within(new URL(origin).hostname, site)) await dropSeed(origin);
+      const mine = async () => (await allCookies()).filter((c) => within(hostOf(c), site));
+      for (const c of await mine()) {
+        const details = {
+          url: `${c.secure ? "https" : "http"}://${c.domain.replace(/^\./, "")}${c.path}`,
+          name: c.name, storeId: STORE, firstPartyDomain: c.firstPartyDomain || "",
+        };
+        if (c.partitionKey) details.partitionKey = c.partitionKey;
+        await browser.cookies.remove(details);
+      }
+      left = (await mine()).length > 0;
+    } catch (e) { /* Then it is not known to be done. */ }
+    port.postMessage({ type: "site", requestId, site: left ? "" : site });
+  }
+
   async function report(names) {
     const now = epoch;
-    const all = await browser.cookies.getAll({ storeId: STORE, partitionKey: {}, firstPartyDomain: null });
+    const all = await allCookies();
     if (now !== epoch || restoring) return;
     for (const site of names) {
       port.postMessage({ type: "cookies", epoch, site, cookies: all.filter((c) => ownerOf(c) === site) });
@@ -133,6 +161,7 @@
         port.postMessage({ type: "site", requestId: message.requestId, site });
         break;
       }
+      case "signOut": signOut(message); break;
       case "remember":
         sites.add(message.site);
         report([message.site]);

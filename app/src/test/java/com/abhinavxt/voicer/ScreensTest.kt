@@ -78,7 +78,20 @@ import com.abhinavxt.voicer.document.OpenDocument
 import com.abhinavxt.voicer.tts.Block
 import com.abhinavxt.voicer.tts.Word
 import com.abhinavxt.voicer.tts.Words
-import com.abhinavxt.voicer.ui.BrowsingSheet
+import androidx.compose.ui.test.swipe
+import com.abhinavxt.voicer.browser.LineSpacing
+import com.abhinavxt.voicer.browser.Margins
+import com.abhinavxt.voicer.browser.ReaderFont
+import com.abhinavxt.voicer.browser.Tip
+import com.abhinavxt.voicer.ui.DnsSheet
+import com.abhinavxt.voicer.ui.MenuItem
+import com.abhinavxt.voicer.ui.MenuSheet
+import com.abhinavxt.voicer.ui.Option
+import com.abhinavxt.voicer.ui.OptionGroup
+import com.abhinavxt.voicer.ui.PlayerSheet
+import com.abhinavxt.voicer.ui.SearchSheet
+import com.abhinavxt.voicer.ui.SettingsScreen
+import com.abhinavxt.voicer.ui.SiteSheet
 import com.abhinavxt.voicer.ui.PlayerBar
 import com.abhinavxt.voicer.ui.QueueSheet
 import com.abhinavxt.voicer.ui.ReaderView
@@ -427,7 +440,7 @@ class ScreensTest {
         )
         val settings = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
         val player = SpeechPlayer(quiet, StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE)), MainScope()) {}
-        compose.setContent { VoicerTheme { ReaderView(document, settings, player::goTo) } }
+        compose.setContent { VoicerTheme { ReaderView(document, settings, onTap = player::goTo) } }
         player.play(player.begin(), document.text(true), document)
         player.goTo(1, 0)
         picture("reader")
@@ -436,8 +449,18 @@ class ScreensTest {
         player.goTo(30, 0)
         compose.waitForIdle()
         compose.onNodeWithText("Paragraph 30 is here. It goes on.").assertExists()
+        compose.onNodeWithContentDescription("How the text looks").performClick()
         compose.onNodeWithContentDescription("Larger text").performClick()
         assertTrue(settings.textSize > 1f)
+        compose.onNodeWithText("Serif").performClick()
+        compose.onNodeWithContentDescription("Lines: Wide").performClick()
+        compose.onNodeWithContentDescription("Margins: Narrow").performClick()
+        picture("reader-comfort")
+        BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE)).run {
+            assertEquals(Triple(ReaderFont.SERIF, LineSpacing.WIDE, Margins.NARROW), Triple(readerFont, lineSpacing, margins))
+        }
+        compose.onNodeWithContentDescription("Done").performClick()
+        compose.onNodeWithContentDescription("Larger text").assertDoesNotExist()
         player.stop()
         assertNull(document.mark)
     }
@@ -448,16 +471,119 @@ class ScreensTest {
         val document = OpenDocument("Title", "en", (0..200).map { Block(it, "This is paragraph $it, which says a little.") })
         player.play(player.begin(), document.text(true), document)
         var next = 0
-        compose.setContent { VoicerTheme { PlayerBar(player.state.collectAsState().value, player, null) { next++ } } }
-        compose.onNodeWithText("min left", substring = true).performClick()
+        var full by mutableStateOf(false)
+        compose.setContent {
+            VoicerTheme {
+                val speech = player.state.collectAsState().value
+                Box(Modifier.testTag("bar")) { PlayerBar(speech, player, null) { full = true } }
+                if (full) PlayerSheet(speech, player, {}, { next++ }) { full = false }
+            }
+        }
+        picture("player-bar")
+        compose.onNodeWithTag("bar").performTouchInput { swipe(center, center - Offset(0f, 60.dp.toPx())) }
+        assertTrue("swiped up", full)
         compose.onNodeWithContentDescription("Next paragraph").performClick()
         assertEquals("This is paragraph 1, which says a little.", quiet.spoken.last())
         compose.onNodeWithText("Sentence 2 of 201").assertExists()
+        compose.onNodeWithText("This is paragraph 1, which says a little.").assertExists()
         picture("player")
+        compose.onNodeWithText("This is paragraph 2, which says a little.").performClick()
+        assertEquals("This is paragraph 2, which says a little.", quiet.spoken.last())
+        compose.onNodeWithContentDescription("Faster").performScrollTo().performClick()
+        assertEquals(1.1f, player.settings.speed)
         compose.onNodeWithContentDescription("Next page, or next in the queue").performScrollTo().performClick()
         assertEquals(1, next)
         player.setSleepAtEnd()
         compose.onNodeWithText("then stops", substring = true).assertExists()
+    }
+
+    @Test
+    fun `a heading is gone to from the player`() {
+        val player = SpeechPlayer(quiet, StoredVoiceSettings(context.getSharedPreferences("voice", Context.MODE_PRIVATE)), MainScope()) {}
+        val blocks = (0..5).flatMap { listOf(Block(it * 2, "Chapter $it", heading = true), Block(it * 2 + 1, "Some text. More of it.")) }
+        val document = OpenDocument("Title", "en", blocks)
+        player.play(player.begin(), document.text(true), document)
+        assertEquals(List(6) { it * 3 to "Chapter $it" }, player.headings())
+        compose.setContent { VoicerTheme { PlayerSheet(player.state.collectAsState().value, player, {}, {}) {} } }
+        compose.onNodeWithText("Headings").performScrollTo().performClick()
+        picture("headings")
+        compose.onNodeWithText("Chapter 4").performClick()
+        assertEquals("Chapter 4", quiet.spoken.last())
+        compose.onNodeWithText("Chapter 5").assertDoesNotExist()
+    }
+
+    @Test
+    fun `settings are found by what they are about`() {
+        val pressed = mutableListOf<String>()
+        fun option(title: String, detail: String, words: String = "", checked: Boolean? = null) =
+            Option(title, detail, words, checked) { pressed += title }
+        val groups = listOf(
+            OptionGroup("Privacy", listOf(option("Block ads", "By a list", checked = true), option("Look up sites with", "Quad9", "dns"))),
+            OptionGroup("Look", listOf(option("Theme", "Default", "dark night"))),
+        )
+        compose.setContent { VoicerTheme { SettingsScreen(groups) {} } }
+        picture("settings")
+        compose.onNodeWithText("Block ads").assertIsOn().performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("DNS")
+        compose.onNodeWithText("Look up sites with").performClick()
+        compose.onNodeWithText("Theme").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Clear the search").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("look night")
+        compose.onNodeWithText("Theme").performClick()
+        assertEquals(listOf("Block ads", "Look up sites with", "Theme"), pressed)
+        compose.onNode(hasSetTextAction()).performTextInput(" zebra")
+        compose.onNodeWithText("Nothing found").assertExists()
+    }
+
+    @Test
+    fun `the menu closes, and does what was chosen`() {
+        val done = mutableListOf<String>()
+        fun item(text: String, enabled: Boolean = true, checked: Boolean? = null, danger: Boolean = false) =
+            MenuItem(text, R.drawable.ic_text_only, enabled, checked, danger) { done += text }
+        compose.setContent {
+            VoicerTheme {
+                MenuSheet(
+                    listOf(item("Text only", checked = true), item("Find in page"), item("Share", enabled = false), item("Listen later")),
+                    listOf(
+                        listOf("New tab", "Open a file", "Listen from the top", "Listening queue").map { item(it) },
+                        listOf(item("Translate"), item("Desktop site", checked = false), item("Remember this site"), item("Copy link")),
+                        listOf(item("Settings"), item("Clear everything", danger = true)),
+                    ),
+                ) { done += "closed" }
+            }
+        }
+        picture("menu")
+        compose.onNodeWithText("Text only").assertIsOn().performClick()
+        compose.onNodeWithText("Share").performClick()
+        compose.onNodeWithText("Desktop site").assertIsOff().performClick()
+        assertEquals(listOf("closed", "Text only", "closed", "Desktop site"), done)
+    }
+
+    @Test
+    fun `a site's data is deleted only after a question`() {
+        var cleared = 0
+        val ads = mutableListOf<Boolean>()
+        compose.setContent {
+            VoicerTheme { SiteSheet("example.com", true, 12, false, false, { ads += it }, {}, { cleared++ }) {} }
+        }
+        compose.onNodeWithText("12 requests to ads and trackers stopped").assertExists()
+        picture("site")
+        compose.onNodeWithText("Allow ads on this site").performClick()
+        assertEquals(listOf(true), ads)
+        compose.onNodeWithText("Delete this site's data").performClick()
+        assertEquals(0, cleared)
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun `a tip is kept as seen until they are wanted again`() {
+        fun saved() = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
+        saved().seen(Tip.PLAYER)
+        saved().seen(Tip.HOLD_BACK)
+        assertEquals(setOf(Tip.PLAYER, Tip.HOLD_BACK), saved().tipsSeen)
+        saved().showTipsAgain()
+        assertTrue(saved().tipsSeen.isEmpty())
     }
 
     @Test
@@ -499,11 +625,10 @@ class ScreensTest {
     fun `searches can go to a server of one's own`() {
         fun saved() = BrowseSettings(context.getSharedPreferences("browsing", Context.MODE_PRIVATE))
         val now = saved()
-        val ads = mutableListOf<Boolean>()
         val asked = mutableListOf<String?>()
-        compose.setContent { VoicerTheme { BrowsingSheet(now, { ads += it }, { asked += now.dnsAddress }) {} } }
-        picture("browsing")
-        compose.onNodeWithText("Block ads").performClick()
+        var dns by mutableStateOf(false)
+        compose.setContent { VoicerTheme { if (dns) DnsSheet(now, { asked += now.dnsAddress }) {} else SearchSheet(now) {} } }
+        picture("search")
         val list = compose.onNode(hasScrollToNodeAction())
         list.performScrollToNode(hasText("Your own"))
         compose.onNodeWithText("Your own").performClick()
@@ -511,8 +636,9 @@ class ScreensTest {
         list.performScrollToNode(hasSetTextAction())
         compose.onNode(hasSetTextAction()).performTextInput("https://s.example.org/?q=%s")
         assertEquals("https://s.example.org/?q=%s", saved().searchAddress)
-        assertEquals(listOf(false), ads)
 
+        dns = true
+        compose.waitForIdle()
         list.performScrollToNode(hasText("Quad9"))
         picture("dns")
         compose.onNodeWithText("Quad9").performClick()

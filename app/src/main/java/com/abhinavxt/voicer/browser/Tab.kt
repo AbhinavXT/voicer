@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.abhinavxt.voicer.document.OpenDocument
 import org.mozilla.geckoview.GeckoSession
 
@@ -25,6 +26,10 @@ class Tab(val id: Int, val session: GeckoSession, val openedBy: Tab?) {
     var ahead by mutableStateOf(emptyList<Visited>())
     /** How far the page is scrolled down, in its own pixels. */
     var scrollY by mutableIntStateOf(0)
+    /** A small picture of the page, for the list of tabs. It goes with the page. */
+    var preview by mutableStateOf<ImageBitmap?>(null)
+    /** Requests of this page that the browser engine's own protection has stopped. Some are [Blocker]'s too. */
+    val stopped = mutableSetOf<String>()
     var fullScreen by mutableStateOf(false)
 
     /** The page script of the document now shown, once it has loaded. */

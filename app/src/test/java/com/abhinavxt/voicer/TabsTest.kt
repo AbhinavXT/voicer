@@ -30,7 +30,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTextReplacement
+import com.abhinavxt.voicer.browser.Place
+import com.abhinavxt.voicer.browser.RememberedSite
+import com.abhinavxt.voicer.browser.Suggestion
 import com.abhinavxt.voicer.browser.Tab
+import com.abhinavxt.voicer.browser.suggestionsFor
+import com.abhinavxt.voicer.ui.SuggestionList
 import com.abhinavxt.voicer.browser.Undoable
 import com.abhinavxt.voicer.ui.AddressBar
 import com.abhinavxt.voicer.ui.TabStrip
@@ -188,10 +194,13 @@ class TabsTest {
         val steps = mutableListOf<Int>()
         val gone = mutableListOf<String>()
         val page = tab(1)
+        val typed = mutableListOf<String>()
+        var sites = 0
         compose.setContent {
             VoicerTheme {
                 AddressBar(
                     page, editing, pasted, { editing = it }, { pasted = "some words"; editing = true }, { steps += it },
+                    { sites++ }, { typed += it },
                     Modifier.fillMaxWidth(),
                 ) { gone += it }
             }
@@ -209,6 +218,35 @@ class TabsTest {
         assertTrue("nothing is sent unseen", gone.isEmpty())
         compose.onNode(hasSetTextAction()).performImeAction()
         assertEquals(listOf("some words"), gone)
+        assertTrue("nothing was typed yet", typed.isEmpty())
+        address.performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("other")
+        assertEquals(listOf("other"), typed)
+        compose.onNode(hasSetTextAction()).performImeAction()
+        compose.onNodeWithContentDescription("About this site").performClick()
+        assertEquals(1, sites)
+    }
+
+    @Test
+    fun `what is typed is looked for in open tabs, and in remembered sites if wanted`() {
+        val tabs = List(8, ::tab)
+        tabs[2].title = "News of the day"
+        fun found(typed: String, sites: List<RememberedSite> = emptyList()) = suggestionsFor(typed, tabs, tabs[0], sites).map { it.title }
+        assertEquals(listOf("News of the day"), found("day news"))
+        assertEquals(listOf("Page 5"), found("site5.ex"))
+        assertEquals("three at most", 3, found("example").size)
+        for (typed in listOf("", " ", "e", "http", "Page 0", "news zebra")) assertTrue(typed, found(typed).isEmpty())
+
+        val site = RememberedSite("blog.org", places = List(5) { Place("https://blog.org/$it", "Post $it", 0) })
+        assertEquals("the latest first", listOf("Post 4", "Post 3"), found("post", listOf(site)))
+        assertEquals(listOf("blog.org"), found("blog", listOf(site.copy(places = emptyList()))))
+        val here = RememberedSite("example.com", places = listOf(Place(tabs[5].url, "Page 5", 0)))
+        assertEquals("not twice", listOf("Page 5"), found("site5", listOf(here)))
+        var picked: Suggestion? = null
+        compose.setContent { VoicerTheme { SuggestionList(suggestionsFor("e", tabs, null, emptyList()) + suggestionsFor("page", tabs, null, listOf(here)), { picked = it }) } }
+        picture("suggestions")
+        compose.onNodeWithText("Page 1").performClick()
+        assertEquals(tabs[1], picked?.tab)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -259,6 +259,11 @@ class Browser(
                 tab.ahead = pages.drop(at + 1)
             }
         }
+        session.contentBlockingDelegate = object : ContentBlocking.Delegate {
+            override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) {
+                if (event.isBlocking && event.antiTrackingCategory != ContentBlocking.AntiTracking.NONE) tab.stopped += event.uri
+            }
+        }
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 tab.scrollY = scrollY
@@ -346,6 +351,16 @@ class Browser(
         target.url = url
         target.document = null
         if (ready) target.session.loadUri(url) else pending[target] = url
+    }
+
+    /** Next to the current tab, which stays in front. Back leads from the new one to it. */
+    fun openBehind(url: String) {
+        val tab = createTab(current)
+        tab.session.open(runtime)
+        if (tabs.size == 1) beginSession()
+        tab.session.setActive(false)
+        load(url, tab)
+        notify("Opened in the background")
     }
 
     /** Goes back, or closes a tab that a link opened. False if there is nowhere to go. */
@@ -773,6 +788,19 @@ class Browser(
         tab.session.reload()
     }
 
+    /** Signs out of [tab]'s site and deletes all it has stored. If it is remembered it stays so, but signed out. */
+    fun clearSite(tab: Tab) {
+        scope.launch {
+            val name = siteName(tab) ?: return@launch
+            val stored = runCatching { runtime.storageController.clearDataFromBaseDomain(name, SITE).await() }
+            // The copy goes too, or the next session would put it back.
+            remembered.siteFor(name)?.storage?.keys?.forEach { remembered.setStorage(name, it, JSONObject()) }
+            val signedOut = keeper.signOut(name)
+            notify(if (stored.isSuccess && signedOut) "Deleted what $name had stored" else "Not everything of $name could be deleted. Close all tabs to be sure")
+            if (tab in tabs) tab.session.reload()
+        }
+    }
+
     /** The current text of [tab], for making a file of it. */
     fun text(tab: Tab, answer: (PageText?) -> Unit) {
         val voice = siteVoice(tab.url)?.voice
@@ -961,6 +989,8 @@ class Browser(
             tab.progress = 0
             tab.pdf = false
             tab.translated = false
+            tab.preview = null
+            tab.stopped.clear()
             // The text of the page that is now being left.
             if (tab.document?.source != null) tab.document = null
         }
@@ -988,6 +1018,8 @@ class Browser(
         const val PATIENCE = 60_000L
         /** For taking back the closing of a tab, in milliseconds. */
         const val UNDO = 5_000
+        const val SITE = StorageController.ClearFlags.SITE_DATA or StorageController.ClearFlags.ALL_CACHES or
+            StorageController.ClearFlags.AUTH_SESSIONS
         val PAGE_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript", "moz-extension", "resource")
     }
 }

@@ -52,6 +52,11 @@ class PageConnection(val docId: String, var port: WebExtension.Port?, val url: S
     /** Its language, as detected by the browser on the phone. Leaves what is being read alone. */
     fun language(answer: (String) -> Unit) = ask("language") { answer(it?.optString("lang").orEmpty()) }
 
+    /** The page's requests to advertisers and the like that [Blocker] has stopped; null if nobody can tell. */
+    fun stopped(answer: (Set<String>?) -> Unit) = ask("stopped") { reply ->
+        answer(reply?.optJSONArray("urls")?.let { urls -> List(urls.length(), urls::getString).toSet() })
+    }
+
     override fun highlight(sentence: Sentence, wordStart: Int, wordEnd: Int, scroll: Boolean) = send("highlight") {
         put("block", sentence.block)
         put("start", sentence.start)

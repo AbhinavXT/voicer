@@ -81,6 +81,14 @@ class SiteKeeper(private val sites: RememberedSites, private val scope: Coroutin
         answer.await()
     }
 
+    /** Deletes the cookies of a site from the session. If it is remembered, the saved ones follow. False if any may be left. */
+    suspend fun signOut(name: String): Boolean = withTimeoutOrNull(PATIENCE) {
+        val id = ++lastRequest
+        val answer = CompletableDeferred<String>().also { asked[id] = it }
+        port.await().postMessage(JSONObject().put("type", "signOut").put("requestId", id).put("site", name))
+        answer.await() == name
+    } == true
+
     suspend fun remember(name: String, keeps: Set<Keep>) {
         sites.set(name, keeps)
         tell("remember", name)

@@ -63,7 +63,7 @@ import java.io.IOException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(title: String, detail: String, onClose: () -> Unit, content: LazyListScope.() -> Unit) =
+internal fun Sheet(title: String, detail: String, onClose: () -> Unit, content: LazyListScope.() -> Unit) =
     ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 16.dp),
@@ -149,42 +149,11 @@ private fun SheetRow(title: String, detail: String, onClick: () -> Unit, buttons
     }
 }
 
+/** Where to search, when not only an address was typed. */
 @Composable
-fun BrowsingSheet(settings: BrowseSettings, onBlockAds: (Boolean) -> Unit, onDns: () -> Unit, onClose: () -> Unit) {
+fun SearchSheet(settings: BrowseSettings, onClose: () -> Unit) {
     var own by remember { mutableStateOf(settings.ownSearch) }
-    var ownDns by remember { mutableStateOf(settings.ownDns) }
-    Sheet("Browsing", "", onClose) {
-        item {
-            Toggle(
-                "Go on to the next page", "At the end, opens and reads the next page or chapter of the same site", settings.goOn,
-                settings::goOn,
-            )
-            Toggle(
-                "Block ads", "The list is part of the app, so nothing is sent anywhere to check it. Reload open pages after a change", settings.blockAds,
-                onBlockAds,
-            )
-            Toggle("Hide the bars", "While a page is scrolled down. Scroll up a little to have them back", settings.hideBars, settings::hideBars)
-            Toggle("Pull down to reload", "From the top of a page", settings.pullToReload, settings::pullToReload)
-            Text(
-                "Close all tabs when you are away", Modifier.padding(top = 12.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                "Ends the private session with its cookies and sign-ins, once Voicer has been out of sight for this long. Not while " +
-                    "it reads aloud. Remembered sites and taught words stay.",
-                Modifier.padding(vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        items(ClearAfter.entries, key = { "clear ${it.name}" }) { time ->
-            Choice(time.label, "", time == settings.clearAfter) { settings.clearAfter(time) }
-        }
-        item {
-            Text(
-                "Search with", Modifier.padding(top = 12.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
+    Sheet("Search with", "", onClose) {
         items(SearchEngine.entries) { engine ->
             Choice(engine.label, engine.detail, engine == settings.search) { settings.searchWith(engine) }
         }
@@ -202,19 +171,20 @@ fun BrowsingSheet(settings: BrowseSettings, onBlockAds: (Boolean) -> Unit, onDns
                 )
             }
         }
-        item {
-            Text(
-                "Look up sites with", Modifier.padding(top = 12.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                "To open a site, its name is first sent to a DNS server. Apart from the phone's, these are asked over an " +
-                    "encrypted connection, so your network cannot read along, but the server you choose can. If it cannot be " +
-                    "reached, pages do not load. Downloads of voices still use the phone's.",
-                Modifier.padding(vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    }
+}
+
+/** Whom to ask where a site is. */
+@Composable
+fun DnsSheet(settings: BrowseSettings, onDns: () -> Unit, onClose: () -> Unit) {
+    var ownDns by remember { mutableStateOf(settings.ownDns) }
+    Sheet(
+        "Look up sites with",
+        "To open a site, its name is first sent to a DNS server. Apart from the phone's, these are asked over an encrypted " +
+            "connection, so your network cannot read along, but the server you choose can. If it cannot be reached, pages do " +
+            "not load. Downloads of voices still use the phone's.",
+        onClose,
+    ) {
         items(Dns.entries, key = { "dns ${it.name}" }) { server ->
             Choice(server.label, server.detail, server == settings.dns) { settings.askDns(server); onDns() }
         }
@@ -233,6 +203,16 @@ fun BrowsingSheet(settings: BrowseSettings, onBlockAds: (Boolean) -> Unit, onDns
             }
         }
     }
+}
+
+@Composable
+fun ClearAfterSheet(settings: BrowseSettings, onClose: () -> Unit) = Sheet(
+    "Close all tabs when you are away",
+    "Ends the private session with its cookies and sign-ins, once Voicer has been out of sight for this long. Not while it reads " +
+        "aloud. Remembered sites and taught words stay.",
+    onClose,
+) {
+    items(ClearAfter.entries) { time -> Choice(time.label, "", time == settings.clearAfter) { settings.clearAfter(time) } }
 }
 
 @Composable

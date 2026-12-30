@@ -8,34 +8,42 @@ An Android browser that is private by default and reads web pages aloud.
 - **Remembers only what you ask it to.** "Remember this site" in the menu keeps that site's sign-in, its local
   storage, and the pages opened there and how far they were read, or only those of the three you tick. They are
   saved encrypted, with a key that Android's keystore never hands out, and are left out of backups. "Forget site" or
-  "Clear everything" deletes them. The start page does not show them; "Remembered sites" under Settings in the menu does.
+  "Clear everything" deletes them. The start page does not show them; "Remembered sites" under Settings does, and so does typing
+  an address if you turn on "Suggest remembered sites" there.
 - **App lock.** Turned on under Settings, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
 - **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
   Draw your own and choose what they do under Settings, "Gestures".
 - **Swipe between tabs.** Swipe the bar with the address, or the one with the buttons: right for the next tab, left for the
   one before. Keep going to pass several; a strip shows where lifting the finger goes.
+- **Tabs as pictures.** The list of tabs shows what each page looked like. The pictures are only in memory, and go with the page.
 - **Undo for tabs.** A tab closed from the list, where it can also be swiped away, or by a gesture can be had back as it was for
   a few seconds. Then it is gone for good. Closing the last tab ends the private session at once, without an undo.
 - **Hold for more.** Hold the address to paste, copy or share, and the tabs button for a new tab. What is copied is looked at only
   when you paste: a link opens, and anything else is shown to you before it goes to the search engine.
-  Hold Back or Forward for the pages of that tab, to go straight to one.
+  Hold Back or Forward for the pages of that tab, to go straight to one. Hold a link to open it in the background.
+- **Address bar where you want it.** At the top, or above the buttons at the bottom, within reach of the thumb.
+- **Suggests without asking anyone.** While you type an address, open tabs that fit are offered. Nothing you type goes to a search
+  engine before you press Go.
+- **Tells about the site.** Tap the lock: whether the connection is secure, how many requests to ads and trackers were stopped, and
+  a way to delete what that site has stored, without closing the other tabs.
+- **One place for settings**, with a search. Tips about what is easily missed are shown once; only that they were is kept.
 - **Room for the page.** The bars go while you scroll down, and come back when you scroll up a little. While something is read
-  aloud they stay. Pull down from the top of a page to reload it. Both can be turned off under Settings, "Browsing".
-- **Closes tabs when you are away**, if you choose so there: the private session ends once Voicer has been out of sight for 5
+  aloud they stay. Pull down from the top of a page to reload it. Both can be turned off under Settings.
+- **Closes tabs when you are away**, if you choose so under Settings: the private session ends once Voicer has been out of sight for 5
   minutes, 15 or an hour. Not while it reads aloud or saves something. Remembered sites and taught words stay.
 - **Themes.** The same as NovelForge's: light, dark or the phone's choice with an accent colour, twelve ready-made
   palettes such as Paper, Nord and AMOLED, or your own colours. Sites with a dark look follow it.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
   "Listen from here". The sentence and word being read are marked on the page.
 - **Goes on by itself.** At the end of a page it opens and reads the next page or chapter, but only through a plain
-  "Next" link to the same site. Turn it off under Settings, "Browsing".
+  "Next" link to the same site. Turn it off under Settings.
 - **Listening queue.** "Listen later", in the menu or by holding down a link, lines up pages and files. Nothing is fetched
   before its turn, and the list is only in memory. It comes before the next page.
-- **Finds the place.** Tap the player for the place in the text, and to skip by paragraph or heading. The sleep timer
-  fades out, or stops at the end of the page.
+- **A player in full.** Tap the player, or swipe it up, to follow the text in large letters, drag the place in it, go by paragraph
+  or heading, and set the speed or the sleep timer. The timer fades out, or stops at the end of the page.
 - **Files and shared text.** Reads PDF, EPUB, HTML and text files, from "Open a file" or shared from other apps. They are
   read into memory and never copied.
-- **Text only.** Shows a page without everything around it, in any size. Tap a sentence to go on from there.
+- **Text only.** Shows a page without everything around it. "Aa" sets the size, font, line spacing and margins. Tap a sentence to go on from there.
 - **Says words your way.** Teach it names and abbreviations, or have words skipped. Kept encrypted, as names can tell what
   someone reads.
 - **Reads what matters.** "What is read" under Settings passes over lines of links, citation marks or code, and can read
@@ -49,7 +57,7 @@ An Android browser that is private by default and reads web pages aloud.
   and it stays on the phone.
 - **Blocks ads** and trackers by a list of hosts inside the app, which is never updated behind your back. It can be turned
   off for a site until Voicer is closed. Empty places where ads were may remain.
-- **Encrypted DNS**, if you choose a server for it under Settings, "Browsing". Your network can then not read the names of the
+- **Encrypted DNS**, if you choose a server for it under Settings. Your network can then not read the names of the
   sites you look up, but the server can. If it cannot be reached, pages do not load, rather than asking the phone's DNS.
 - **At hand.** Hold down the app's icon for a new tab, to listen to copied text, or to clear everything. The last two are
   also Quick Settings tiles. Clearing ends the private session at once, and asks before it forgets sites and words.

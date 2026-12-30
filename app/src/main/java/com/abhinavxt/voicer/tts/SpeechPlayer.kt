@@ -170,6 +170,18 @@ class SpeechPlayer(
         PageText(_state.value.title, _state.value.language?.toLanguageTag().orEmpty(), blocks, it.block, it.start)
     }
 
+    /** The words of a sentence of the text being read, as they stand there; null if there is no such sentence. */
+    fun sentence(at: Int): String? = sentences.getOrNull(at)?.let { one ->
+        blocks.firstOrNull { it.id == one.block }?.text?.substring(one.start, one.end)?.trim()
+    }
+
+    /** The headings in the text being read, with the sentences they are. */
+    fun headings(): List<Pair<Int, String>> {
+        val headings = blocks.filter { it.heading }.associate { it.id to it.text }
+        return sentences.withIndex().distinctBy { it.value.block }
+            .mapNotNull { (at, sentence) -> headings[sentence.block]?.let { at to it } }
+    }
+
     /** Another view of the same text takes over from the one that was marked until now. */
     fun follow(link: PageLink) {
         if (sentences.isEmpty()) return

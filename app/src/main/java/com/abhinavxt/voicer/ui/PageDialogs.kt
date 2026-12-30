@@ -93,7 +93,7 @@ fun DownloadDialog(download: Download, onSave: (Uri) -> Unit, onListen: () -> Un
 }
 
 @Composable
-fun LinkDialog(link: HeldLink, onOpen: () -> Unit, onQueue: () -> Unit, onClose: () -> Unit) {
+fun LinkDialog(link: HeldLink, onOpen: () -> Unit, onBehind: () -> Unit, onQueue: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onClose,
@@ -111,7 +111,7 @@ fun LinkDialog(link: HeldLink, onOpen: () -> Unit, onQueue: () -> Unit, onClose:
         text = {
             Column {
                 for ((text, action) in listOf(
-                    "Open in a new tab" to onOpen, "Listen later" to onQueue,
+                    "Open in a new tab" to onOpen, "Open in the background" to onBehind, "Listen later" to onQueue,
                     "Copy link" to { copyLink(context, link.url) }, "Share link" to { shareLink(context, link.url) },
                 )) {
                     Text(

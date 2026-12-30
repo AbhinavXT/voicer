@@ -34,6 +34,23 @@ enum class ClearAfter(val label: String, val minutes: Int?) {
     HOUR("After an hour", 60),
 }
 
+/** How text on its own looks. All these names are saved, so they must not change. */
+enum class ReaderFont(val label: String) { CLEAR("Clear"), SERIF("Serif"), PHONE("Phone's own") }
+
+/** [times] is the height of a line, relative to that of its letters. */
+enum class LineSpacing(val label: String, val times: Float) { TIGHT("Tight", 1.3f), NORMAL("Normal", 1.55f), WIDE("Wide", 1.9f) }
+
+enum class Margins(val label: String, val dp: Int) { NARROW("Narrow", 10), NORMAL("Normal", 20), WIDE("Wide", 44) }
+
+/** What is easily missed, said once when it can first be of use. The names are saved, so they must not change. */
+enum class Tip(val text: String) {
+    SWIPE_TABS("Swipe the address bar to change tabs"),
+    PLAYER("Swipe the player up to follow the text in large letters"),
+    HOLD_BACK("Hold Back to see the pages before this one"),
+    HOLD_LINK("Hold a link to open it in the background, or to listen to it later"),
+    HOLD_ADDRESS("Hold the address to paste, copy or share it"),
+}
+
 /** How to browse. Like the voice settings, they say nothing about what was visited. */
 class BrowseSettings(private val prefs: SharedPreferences) {
     var search by mutableStateOf(SearchEngine.DUCKDUCKGO)
@@ -50,10 +67,23 @@ class BrowseSettings(private val prefs: SharedPreferences) {
         private set
     var pullToReload by mutableStateOf(true)
         private set
+    var addressAtBottom by mutableStateOf(false)
+        private set
+    /** Offer remembered sites while an address is typed. Whoever looks on can see them then. */
+    var suggestRemembered by mutableStateOf(false)
+        private set
+    var tipsSeen by mutableStateOf(emptySet<Tip>())
+        private set
     var clearAfter by mutableStateOf(ClearAfter.NEVER)
         private set
     /** Of the text in the reader, relative to the usual. */
     var textSize by mutableFloatStateOf(1f)
+        private set
+    var readerFont by mutableStateOf(ReaderFont.CLEAR)
+        private set
+    var lineSpacing by mutableStateOf(LineSpacing.NORMAL)
+        private set
+    var margins by mutableStateOf(Margins.NORMAL)
         private set
 
     var dns by mutableStateOf(Dns.PHONE)
@@ -74,7 +104,14 @@ class BrowseSettings(private val prefs: SharedPreferences) {
         hideBars = prefs.getBoolean("hide_bars", true)
         pullToReload = prefs.getBoolean("pull_to_reload", true)
         clearAfter = ClearAfter.entries.find { it.name == prefs.getString("clear_after", null) } ?: ClearAfter.NEVER
+        addressAtBottom = prefs.getBoolean("address_at_bottom", false)
+        suggestRemembered = prefs.getBoolean("suggest_remembered", false)
+        val seen = prefs.getString("tips_seen", null).orEmpty().split(',')
+        tipsSeen = Tip.entries.filter { it.name in seen }.toSet()
         textSize = prefs.getFloat("text_size", 1f)
+        readerFont = ReaderFont.entries.find { it.name == prefs.getString("reader_font", null) } ?: ReaderFont.CLEAR
+        lineSpacing = LineSpacing.entries.find { it.name == prefs.getString("line_spacing", null) } ?: LineSpacing.NORMAL
+        margins = Margins.entries.find { it.name == prefs.getString("margins", null) } ?: Margins.NORMAL
         dns = Dns.entries.find { it.name == prefs.getString("dns", null) } ?: Dns.PHONE
         ownDns = prefs.getString("own_dns", null).orEmpty()
     }
@@ -126,6 +163,41 @@ class BrowseSettings(private val prefs: SharedPreferences) {
     fun pullToReload(on: Boolean) {
         pullToReload = on
         prefs.edit().putBoolean("pull_to_reload", on).apply()
+    }
+
+    fun addressAtBottom(on: Boolean) {
+        addressAtBottom = on
+        prefs.edit().putBoolean("address_at_bottom", on).apply()
+    }
+
+    fun suggestRemembered(on: Boolean) {
+        suggestRemembered = on
+        prefs.edit().putBoolean("suggest_remembered", on).apply()
+    }
+
+    fun seen(tip: Tip) {
+        tipsSeen = tipsSeen + tip
+        prefs.edit().putString("tips_seen", tipsSeen.joinToString(",") { it.name }).apply()
+    }
+
+    fun showTipsAgain() {
+        tipsSeen = emptySet()
+        prefs.edit().remove("tips_seen").apply()
+    }
+
+    fun readerFont(font: ReaderFont) {
+        readerFont = font
+        prefs.edit().putString("reader_font", font.name).apply()
+    }
+
+    fun lineSpacing(spacing: LineSpacing) {
+        lineSpacing = spacing
+        prefs.edit().putString("line_spacing", spacing.name).apply()
+    }
+
+    fun margins(wanted: Margins) {
+        margins = wanted
+        prefs.edit().putString("margins", wanted.name).apply()
     }
 
     fun clearAfter(time: ClearAfter) {

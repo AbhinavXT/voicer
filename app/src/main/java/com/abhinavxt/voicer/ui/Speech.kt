@@ -6,12 +6,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,7 +28,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -57,21 +60,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.R
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechState
 import com.abhinavxt.voicer.tts.SpeechStatus
-import com.abhinavxt.voicer.tts.VoiceInfo
 import com.abhinavxt.voicer.tts.SystemTtsEngine
+import com.abhinavxt.voicer.tts.VoiceInfo
 import com.abhinavxt.voicer.tts.VoiceSource
 import com.abhinavxt.voicer.tts.VoiceStore
 import com.abhinavxt.voicer.ui.theme.Marker
@@ -79,18 +87,16 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * [onOpenPage] goes back to the page being read, when a tab other than the current one still shows it. [onNext] goes on
- * to what comes after it.
+ * Swiped up, or tapped, it opens in full. [onOpenPage] goes back to the page being read, when a tab other than the current one
+ * still shows it; then a tap does that.
  */
 @Composable
-fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit)?, onNext: () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit)?, onExpand: () -> Unit) {
     val loading = speech.status == SpeechStatus.LOADING
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.surfaceContainer) {
+    Surface(Modifier.swipeUp(onExpand), color = colors.surfaceContainer) {
         Column {
-            if (expanded && !loading) Skipping(speech, player, onNext)
-            else LinearProgressIndicator(
+            LinearProgressIndicator(
                 progress = { if (speech.total == 0) 0f else (speech.position + 1f) / speech.total },
                 Modifier.fillMaxWidth().height(3.dp),
                 color = Marker.Word, trackColor = colors.outlineVariant,
@@ -107,13 +113,11 @@ fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit
                     Modifier
                         .weight(1f)
                         .clip(MaterialTheme.shapes.extraSmall)
-                        .clickable(
-                            onClickLabel = when {
-                                onOpenPage != null -> "Go to this page"
-                                expanded -> "Show less"
-                                else -> "Show where in the text it is"
-                            }
-                        ) { if (onOpenPage != null) onOpenPage() else expanded = !expanded }
+                        .clickable(onClickLabel = if (onOpenPage != null) "Go to this page" else "Open the player", onClick = onOpenPage ?: onExpand)
+                        .semantics {
+                            // Those who cannot swipe have no other way there from here.
+                            if (onOpenPage != null) customActions = listOf(CustomAccessibilityAction("Open the player") { onExpand(); true })
+                        }
                         .padding(4.dp)
                 ) {
                     Text(
@@ -138,19 +142,7 @@ fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit
                 IconButton(onClick = { player.skip(-1) }, enabled = !loading) {
                     Icon(painterResource(R.drawable.ic_previous), "Previous sentence")
                 }
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    if (loading) CircularProgressIndicator(Modifier.size(32.dp), Marker.Word)
-                    else FilledIconButton(
-                        onClick = player::toggle, Modifier.size(48.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(Marker.Sentence, Marker.Ink),
-                    ) {
-                        val playing = speech.status == SpeechStatus.PLAYING
-                        Icon(
-                            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
-                            if (playing) "Pause" else "Play",
-                        )
-                    }
-                }
+                PlayButton(speech, player, 48.dp)
                 IconButton(onClick = { player.skip(1) }, enabled = !loading) {
                     Icon(painterResource(R.drawable.ic_next), "Next sentence")
                 }
@@ -159,29 +151,46 @@ fun PlayerBar(speech: SpeechState, player: SpeechPlayer, onOpenPage: (() -> Unit
     }
 }
 
-/** The place in the whole text, to be dragged, and ways to move further than a sentence. */
+/** Swiping sideways and taps are left to others. */
 @Composable
-private fun Skipping(speech: SpeechState, player: SpeechPlayer, onNext: () -> Unit) {
-    var dragged by remember { mutableStateOf<Float?>(null) }
-    val last = (speech.total - 1).coerceAtLeast(1)
-    val at = dragged ?: speech.position.toFloat()
-    val place = "${at.roundToInt() + 1} of ${speech.total}"
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        Text("Sentence $place", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Slider(
-            at.coerceIn(0f, last.toFloat()), { dragged = it },
-            Modifier.semantics { contentDescription = "Place in the text"; stateDescription = place },
-            valueRange = 0f..last.toFloat(),
-            onValueChangeFinished = { dragged?.let { player.goTo(it.roundToInt().coerceIn(0, speech.total - 1)) }; dragged = null },
+private fun Modifier.swipeUp(onSwiped: () -> Unit): Modifier {
+    var far by remember { mutableFloatStateOf(0f) }
+    val enough = with(LocalDensity.current) { 24.dp.toPx() }
+    return draggable(
+        rememberDraggableState { far += it }, Orientation.Vertical,
+        onDragStarted = { far = 0f }, onDragStopped = { if (far < -enough) onSwiped() },
+    )
+}
+
+@Composable
+internal fun PlayButton(speech: SpeechState, player: SpeechPlayer, size: Dp) = Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+    if (speech.status == SpeechStatus.LOADING) return@Box CircularProgressIndicator(Modifier.size(size * 2 / 3), Marker.Word)
+    FilledIconButton(
+        onClick = player::toggle, Modifier.size(size),
+        colors = IconButtonDefaults.filledIconButtonColors(Marker.Sentence, Marker.Ink),
+    ) {
+        val playing = speech.status == SpeechStatus.PLAYING
+        Icon(
+            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play), if (playing) "Pause" else "Play",
+            Modifier.size(size / 2),
         )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-            AssistChip({ player.skipParagraph(-1) }, { Text("‹ Paragraph") }, Modifier.semantics { contentDescription = "Previous paragraph" })
-            AssistChip({ player.skipParagraph(1) }, { Text("Paragraph ›") }, Modifier.semantics { contentDescription = "Next paragraph" })
-            if (speech.hasHeadings) {
-                AssistChip({ player.skipHeading(-1) }, { Text("‹ Heading") }, Modifier.semantics { contentDescription = "Previous heading" })
-                AssistChip({ player.skipHeading(1) }, { Text("Heading ›") }, Modifier.semantics { contentDescription = "Next heading" })
+    }
+}
+
+/** When to pause by itself. */
+@Composable
+internal fun SleepTimer(speech: SpeechState, player: SpeechPlayer) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("Pause after", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (minutes in listOf(0, 15, 30, 45, 60)) {
+                FilterChip(
+                    selected = speech.sleepMinutes == minutes && !speech.sleepAtEnd,
+                    onClick = { player.setSleepTimer(minutes) },
+                    label = { Text(if (minutes == 0) "Off" else "$minutes min") },
+                )
             }
-            AssistChip(onNext, { Text("Next page ›") }, Modifier.semantics { contentDescription = "Next page, or next in the queue" })
+            FilterChip(speech.sleepAtEnd, player::setSleepAtEnd, { Text("End of page") })
         }
     }
 }
@@ -246,20 +255,8 @@ fun VoiceSheet(player: SpeechPlayer, store: VoiceStore, onClose: () -> Unit) {
                 Setting("Pitch", pitch, 0.5f..2f, { pitch = it }) { player.setPitch(pitch) }
             }
             if (speech.active) item {
-                Text("Pause after", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (minutes in listOf(0, 15, 30, 45, 60)) {
-                        FilterChip(
-                            selected = speech.sleepMinutes == minutes && !speech.sleepAtEnd,
-                            onClick = { player.setSleepTimer(minutes) },
-                            label = { Text(if (minutes == 0) "Off" else "$minutes min") },
-                        )
-                    }
-                    FilterChip(speech.sleepAtEnd, player::setSleepAtEnd, { Text("End of page") })
-                }
+                Spacer(Modifier.height(12.dp))
+                SleepTimer(speech, player)
             }
             item {
                 Row(Modifier.padding(top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -434,5 +431,5 @@ fun Toggle(title: String, detail: String, checked: Boolean, onChange: (Boolean) 
     }
 }
 
-private fun tenth(value: Float) = (value * 10).roundToInt() / 10f
+internal fun tenth(value: Float) = (value * 10).roundToInt() / 10f
 internal fun timesLabel(value: Float): String = String.format(Locale.getDefault(), "%.1f×", value)

@@ -5,9 +5,12 @@
  * app: nothing is fetched to keep it, and nobody is told what was stopped.
  */
 (() => {
+  const MOST = 1000;
   let on = true;
   let allowed = new Set();
   let hosts = new Set();
+  /** What each tab's page was not let have. Only in memory, and only until the tab's next page. */
+  const stopped = new Map();
 
   const loaded = fetch(browser.runtime.getURL("hosts.txt")).then((r) => r.text()).then((text) => {
     hosts = new Set(text.split("\n").filter((line) => line && !line.startsWith("#")));
@@ -29,13 +32,26 @@
     if (!on || !listed(hostOf(details.url))) return {};
     const frames = details.frameAncestors || [];
     const page = frames.length ? frames[frames.length - 1].url : details.documentUrl || details.originUrl || "";
-    return { cancel: !allowed.has(hostOf(page)) };
+    if (allowed.has(hostOf(page))) return {};
+    const urls = stopped.get(details.tabId) || new Set();
+    if (urls.size < MOST) stopped.set(details.tabId, urls.add(details.url));
+    return { cancel: true };
   }
 
   browser.webRequest.onBeforeRequest.addListener(
     // The first page may be faster than the list.
-    (details) => details.type === "main_frame" ? {} : hosts.size ? judge(details) : loaded.then(() => judge(details)),
+    (details) => {
+      if (details.type === "main_frame") {
+        stopped.delete(details.tabId);
+        return {};
+      }
+      return hosts.size ? judge(details) : loaded.then(() => judge(details));
+    },
     { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*"] }, ["blocking"]);
+
+  browser.runtime.onMessage.addListener((message, sender) => {
+    if (message.stopped) return Promise.resolve([...stopped.get(sender.tab && sender.tab.id) || []]);
+  });
 
   /** As in remember.js: it calls until the app answers, which it does at once by saying what is set. */
   function connect() {
