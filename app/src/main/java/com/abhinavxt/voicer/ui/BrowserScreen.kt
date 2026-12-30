@@ -2,13 +2,14 @@ package com.abhinavxt.voicer.ui
 
 import android.net.Uri
 import android.view.inputmethod.EditorInfo
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,8 +79,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -97,6 +104,7 @@ import com.abhinavxt.voicer.browser.PageConnection.From
 import com.abhinavxt.voicer.browser.Tab
 import com.abhinavxt.voicer.browser.SelectionMenu
 import com.abhinavxt.voicer.browser.Uploads
+import com.abhinavxt.voicer.copiedText
 import com.abhinavxt.voicer.document.DocumentReader
 import com.abhinavxt.voicer.gesture.GestureAction
 import com.abhinavxt.voicer.gesture.Gestures
@@ -145,6 +153,10 @@ fun BrowserScreen(
     var translating by remember { mutableStateOf<Tab?>(null) }
     var drawn by remember { mutableStateOf(emptyList<Stroke>()) }
     var editing by remember { mutableStateOf(false) }
+    /** What was pasted, to be looked at before it is sent anywhere. */
+    var pasted by remember { mutableStateOf<String?>(null) }
+    /** The tab that a swipe along a bar has got to. */
+    var aimed by remember { mutableStateOf<Tab?>(null) }
     var greeted by rememberSaveable { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     val scope = rememberCoroutineScope()
@@ -221,7 +233,7 @@ fun BrowserScreen(
         when (action) {
             GestureAction.PREVIOUS_TAB -> browser.step(-1)
             GestureAction.NEXT_TAB -> browser.step(1)
-            GestureAction.CLOSE_TAB -> tab?.let(browser::close)
+            GestureAction.CLOSE_TAB -> tab?.let { browser.close(it, undo = true) }
             GestureAction.NEW_TAB -> browser.newTab()
             GestureAction.SHOW_TABS -> showTabs = true
             GestureAction.BACK -> browser.back()
@@ -237,22 +249,53 @@ fun BrowserScreen(
         }
     }
 
+    val haptics = LocalHapticFeedback.current
+    val swiping = Modifier.swipeThrough(
+        // While typing, a finger there moves the cursor.
+        things = { if (editing || finding != null) emptyList() else browser.tabs },
+        current = { browser.current },
+        onAim = {
+            if (it != null && aimed != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            aimed = it
+        },
+        onChosen = { if (it in browser.tabs) browser.select(it) },
+    )
+
     Surface(Modifier.fillMaxSize()) {
         Column(if (fullScreen) Modifier else Modifier.systemBarsPadding().imePadding()) {
             if (!fullScreen) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    swiping.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val searched = finding
                     if (searched != null) FindBar(searched.session.finder, Modifier.weight(1f)) { finding = null }
-                    else AddressBar(tab, editing, { editing = it }, Modifier.weight(1f)) { typed ->
+                    else AddressBar(
+                        tab, editing, pasted,
+                        onEditing = {
+                            editing = it
+                            pasted = null
+                        },
+                        onPaste = {
+                            copiedText(context, { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) {
+                                Address.link(it) != null
+                            }?.let { text ->
+                                val link = Address.link(text)
+                                if (link != null) browser.load(link)
+                                else {
+                                    pasted = text.trim().replace(Regex("\\s+"), " ")
+                                    editing = true
+                                }
+                            }
+                        },
+                        onStep = if (browser.tabs.size > 1) browser::step else null,
+                        Modifier.weight(1f),
+                    ) { typed ->
                         Address.resolve(typed, browser.settings.searchAddress)?.let { browser.load(it) }
                     }
                     if (wide) actions()
                 }
             }
-            val haptics = LocalHapticFeedback.current
             Box(
                 Modifier.weight(1f).fillMaxWidth().strokes(
                     // The ends of a selection are dragged about in the same way.
@@ -277,10 +320,13 @@ fun BrowserScreen(
                 } else if (tab == null || tab.url.isBlank()) {
                     StartPage(
                         greeted, { greeted = true },
-                        onSearch = { editing = true }, onVoice = { showVoice = true },
+                        onSearch = { pasted = null; editing = true }, onVoice = { showVoice = true },
                     )
                 } else {
                     Page(tab, selection)
+                }
+                if (!fullScreen) browser.closed?.let {
+                    UndoBar(it.tab, browser::undoClose, Modifier.align(Alignment.BottomCenter).padding(12.dp))
                 }
                 gestures.all[drawn]?.let { GestureHint(drawn, it, Modifier.align(Alignment.Center)) }
                 if (browser.opening) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
@@ -290,6 +336,7 @@ fun BrowserScreen(
                         strokeCap = StrokeCap.Butt, gapSize = 0.dp, drawStopIndicator = {},
                     )
                 }
+                aimed?.let { TabStrip(browser.tabs, it) }
             }
             if (!fullScreen) {
                 // Not animated: the page would be laid out again for every frame.
@@ -306,7 +353,7 @@ fun BrowserScreen(
                 // Typing needs the room more.
                 if (!wide && !typing) {
                     Row(
-                        Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp),
+                        swiping.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                         content = actions,
@@ -316,7 +363,13 @@ fun BrowserScreen(
         }
     }
 
-    if (showTabs) TabsSheet(browser, browser.readingTab.takeIf { speech.active }, onClear) { showTabs = false }
+    if (showTabs) {
+        TabsSheet(
+            browser.tabs, browser.current, browser.readingTab.takeIf { speech.active }, browser.closed?.tab,
+            onOpen = browser::select, onCloseTab = { browser.close(it, undo = true) }, onUndo = browser::undoClose,
+            onNew = { browser.newTab() }, onClear = onClear, onClose = { showTabs = false },
+        )
+    }
     if (showRemembered) {
         RememberedSheet(
             browser.remembered.all, onOpen = { showRemembered = false; browser.load(it) },
@@ -406,7 +459,12 @@ private fun Actions(
             Text(timesLabel(speed), maxLines = 1)
         }
     }
-    IconButton(onClick = onTabs) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+            role = Role.Button, onLongClickLabel = "New tab", onLongClick = { browser.newTab() }, onClick = onTabs,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
         val count = browser.tabs.size
         Box(
             Modifier
@@ -421,12 +479,19 @@ private fun Actions(
     menu()
 }
 
-/** Shows which site this is; tapped, it becomes a field with the whole address. */
+/**
+ * Shows which site this is; tapped, it becomes a field with the whole address, or with what was [pasted]. Held down,
+ * it offers to paste and to give the link away.
+ */
 @Composable
-private fun AddressBar(
+internal fun AddressBar(
     tab: Tab?,
     editing: Boolean,
+    pasted: String?,
     onEditing: (Boolean) -> Unit,
+    onPaste: () -> Unit,
+    /** Goes to the next tab, or by -1 to the one before, for those who cannot swipe. */
+    onStep: ((Int) -> Unit)?,
     modifier: Modifier,
     onGo: (String) -> Unit,
 ) {
@@ -441,18 +506,30 @@ private fun AddressBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (editing) {
-            AddressField(tab?.url.orEmpty().takeUnless { it.startsWith("data:") }.orEmpty(), { onEditing(false) }) {
+            val address = tab?.url.orEmpty().takeUnless { it.startsWith("data:") }.orEmpty()
+            AddressField(address, pasted, { onEditing(false) }) {
                 onEditing(false)
                 onGo(it)
             }
             return@Row
         }
         val host = hostOf(tab?.url.orEmpty())
+        var held by remember { mutableStateOf(false) }
+        AddressMenu(held, tab?.url.orEmpty(), onPaste) { held = false }
         Row(
             Modifier
                 .weight(1f)
                 .height(48.dp)
-                .clickable(onClickLabel = "Edit the address") { onEditing(true) }
+                .combinedClickable(
+                    onClickLabel = "Edit the address", onLongClickLabel = "Paste, copy or share",
+                    onLongClick = { held = true },
+                ) { onEditing(true) }
+                .semantics {
+                    if (onStep != null) customActions = listOf(
+                        CustomAccessibilityAction("Next tab") { onStep(1); true },
+                        CustomAccessibilityAction("Previous tab") { onStep(-1); true },
+                    )
+                }
                 .padding(start = 16.dp, end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -489,6 +566,23 @@ private fun AddressBar(
     }
 }
 
+@Composable
+private fun AddressMenu(open: Boolean, url: String, onPaste: () -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    DropdownMenu(open, onClose) {
+        @Composable
+        fun item(text: String, action: () -> Unit) = DropdownMenuItem(
+            { Text(text, style = MaterialTheme.typography.bodyLarge) }, { onClose(); action() },
+        )
+        // Always there: whether anything is copied is not looked up before it is asked for.
+        item("Paste and go", onPaste)
+        if (url.startsWith("http")) {
+            item("Copy link") { copyLink(context, url) }
+            item("Share link") { shareLink(context, url) }
+        }
+    }
+}
+
 /** Tells the keyboard not to learn from what is typed in [content]. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -501,8 +595,13 @@ internal fun PrivateTyping(content: @Composable () -> Unit) = InterceptPlatformT
 }, content)
 
 @Composable
-private fun RowScope.AddressField(url: String, onLeave: () -> Unit, onGo: (String) -> Unit) {
-    var typed by remember { mutableStateOf(TextFieldValue(url, TextRange(0, url.length))) }
+private fun RowScope.AddressField(url: String, pasted: String?, onLeave: () -> Unit, onGo: (String) -> Unit) {
+    var typed by remember {
+        mutableStateOf(
+            // An address is there to be typed over; what was pasted, to be sent or changed.
+            if (pasted != null) TextFieldValue(pasted, TextRange(pasted.length)) else TextFieldValue(url, TextRange(0, url.length))
+        )
+    }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }

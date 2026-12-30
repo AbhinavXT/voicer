@@ -12,6 +12,12 @@ An Android browser that is private by default and reads web pages aloud.
 - **App lock.** Turned on under Settings, it asks for the phone's fingerprint, face or PIN each time Voicer is opened.
 - **Your own gestures.** Draw strokes on a page, such as up then left, to change tabs, close one, reload and so on.
   Draw your own and choose what they do under Settings, "Gestures".
+- **Swipe between tabs.** Swipe the bar with the address, or the one with the buttons: right for the next tab, left for the
+  one before. Keep going to pass several; a strip shows where lifting the finger goes.
+- **Undo for tabs.** A tab closed from the list, where it can also be swiped away, or by a gesture can be had back as it was for
+  a few seconds. Then it is gone for good. Closing the last tab ends the private session at once, without an undo.
+- **Hold for more.** Hold the address to paste, copy or share, and the tabs button for a new tab. What is copied is looked at only
+  when you paste: a link opens, and anything else is shown to you before it goes to the search engine.
 - **Themes.** The same as NovelForge's: light, dark or the phone's choice with an accent colour, twelve ready-made
   palettes such as Paper, Nord and AMOLED, or your own colours. Sites with a dark look follow it.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose

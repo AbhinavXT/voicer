@@ -73,7 +73,7 @@ internal fun copiedText(context: Context, say: (String) -> Unit, isLink: (String
     }
     // A password, most likely. Voicer marks links it copies in the same way.
     if (clip.description.extras?.getBoolean(SENSITIVE) == true && !isLink(text)) {
-        say("What is copied is marked as secret, so it is not read aloud")
+        say("What is copied is marked as secret, so Voicer leaves it alone")
         return null
     }
     return text

@@ -62,6 +62,12 @@ fun GesturesSheet(gestures: Gestures, onClose: () -> Unit) {
                 Toggle(
                     "Use gestures on pages", "Draw the strokes in one go, without lifting your finger", gestures.on,
                 ) { gestures.switch(it) }
+                Text(
+                    "To change tabs, you can also swipe the bar with the address: right for the next tab, left for the one " +
+                        "before. Keep going to pass several.",
+                    Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             items(gestures.all.toList(), key = { (strokes, _) -> strokes.joinToString() }) { (strokes, action) ->
                 Row(

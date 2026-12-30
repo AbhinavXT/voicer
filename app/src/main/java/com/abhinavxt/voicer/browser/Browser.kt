@@ -2,9 +2,11 @@ package com.abhinavxt.voicer.browser
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.view.accessibility.AccessibilityManager
 import android.webkit.URLUtil
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -268,22 +270,61 @@ class Browser(
         if (tab.session.isOpen) tab.session.setActive(true)
     }
 
-    /** Closing the page being read does not stop the reading: the player has its text. */
-    fun close(tab: Tab) {
+    /** A tab that is closed for the user, but not yet for good. [url] is what it had still to load. */
+    class ClosedTab(val tab: Tab, internal val at: Int, internal val url: String?)
+
+    private val closing = Undoable<ClosedTab>(scope, ::undoTime) { end(it.tab) }
+    val closed: ClosedTab? get() = closing.waiting
+
+    /**
+     * Closing the page being read does not stop the reading: the player has its text. With [undo], the tab can be
+     * had back for a few seconds. Not so the last one: the private session ends with it, at once.
+     */
+    fun close(tab: Tab, undo: Boolean = false) {
         val at = tabs.indexOf(tab)
         if (at < 0) return
         tabs.removeAt(at)
-        pending.remove(tab)
+        val url = pending.remove(tab)
         val last = tabs.isEmpty()
-        if (last) endSession()
+        if (last) {
+            closing.finishNow()
+            endSession()
+        }
         if (awaited?.tab === tab) giveUp("The page was closed before it could be read")
-        tab.page?.onDisconnect()
         if (tab === current) {
             current = null
             (tab.openedBy?.takeIf { it in tabs } ?: tabs.getOrNull(at) ?: tabs.lastOrNull())?.let(::select)
         }
-        tab.session.close()
+        if (undo && !last) {
+            // Out of sight, it must not be heard either, nor ask for anything.
+            if (tab.session.isOpen) tab.session.setActive(false)
+            tab.session.promptDelegate = null
+            closing.hold(ClosedTab(tab, at, url))
+        } else end(tab)
         if (last) wipe()
+    }
+
+    private fun end(tab: Tab) {
+        tab.page?.onDisconnect()
+        tab.session.close()
+    }
+
+    /** Puts the tab closed last back as it was, with all that was typed in it. */
+    fun undoClose() {
+        val back = closing.takeBack() ?: return
+        tabs.add(back.at.coerceAtMost(tabs.size), back.tab)
+        back.tab.session.promptDelegate = prompts
+        listen(back.tab)
+        select(back.tab)
+        back.url?.let { load(it, back.tab) }
+    }
+
+    /** Longer for those who have told Android that they need more time. */
+    private fun undoTime(): Long {
+        if (Build.VERSION.SDK_INT < 29) return UNDO.toLong()
+        return context.getSystemService(AccessibilityManager::class.java).getRecommendedTimeoutMillis(
+            UNDO, AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS,
+        ).toLong()
     }
 
     fun load(url: String, tab: Tab? = current) {
@@ -324,13 +365,11 @@ class Browser(
         opening = false
         pending.clear()
         current = null
+        closing.finishNow()
         endSession()
-        val closing = tabs.toList()
+        val open = tabs.toList()
         tabs.clear()
-        closing.forEach {
-            it.page?.onDisconnect()
-            it.session.close()
-        }
+        open.forEach(::end)
         wipe()
     }
 
@@ -828,6 +867,8 @@ class Browser(
 
         /** Android ended the page's process, usually for memory. */
         private fun reopen() {
+            // Closed, with only the undo left: there is nothing to go back to.
+            if (closed?.tab === tab) return closing.finishNow()
             tab.page?.onDisconnect()
             tab.page = null
             tab.fullScreen = false
@@ -913,6 +954,8 @@ class Browser(
     private companion object {
         /** For a page to load, on a slow connection. */
         const val PATIENCE = 60_000L
+        /** For taking back the closing of a tab, in milliseconds. */
+        const val UNDO = 5_000
         val PAGE_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript", "moz-extension", "resource")
     }
 }
