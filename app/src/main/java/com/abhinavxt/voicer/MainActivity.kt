@@ -78,6 +78,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.autoClear.onShown()
+    }
+
     override fun onResume() {
         super.onResume()
         canAsk = lock.available
@@ -97,6 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         lock.onHidden()
         prompts.hidden = lock.locked
+        if (!isChangingConfigurations) app.autoClear.onHidden()
         super.onStop()
     }
 

@@ -1,12 +1,15 @@
 package com.abhinavxt.voicer.ui
 
 import android.net.Uri
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -56,11 +60,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -91,6 +97,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -117,8 +125,8 @@ import com.abhinavxt.voicer.tts.Words
 import com.abhinavxt.voicer.ui.theme.Marker
 import com.abhinavxt.voicer.ui.theme.SavedLook
 import kotlinx.coroutines.launch
-import org.mozilla.geckoview.GeckoView
 import java.io.IOException
+import kotlin.math.roundToInt
 
 @Composable
 fun BrowserScreen(
@@ -261,43 +269,114 @@ fun BrowserScreen(
         onChosen = { if (it in browser.tabs) browser.select(it) },
     )
 
+    val document = tab?.document
+    val onPage = tab != null && tab.url.isNotBlank() && document == null
+    val overlap = onPage && browser.settings.hideBars
+    var pageView by remember { mutableStateOf<PageView?>(null) }
+    val hider = remember { BarHider() }
+    // The player's buttons, and what is typed, must stay at hand. So must everything for those who find it by touch.
+    val stay = !overlap || editing || finding != null || typing || speech.active || saving != null || browser.opening
+    LaunchedEffect(tab, tab?.loading, stay) { hider.show() }
+    LaunchedEffect(tab, stay) {
+        if (tab == null || stay) return@LaunchedEffect
+        val access = context.getSystemService(AccessibilityManager::class.java)
+        snapshotFlow { tab.scrollY }.collect {
+            hider.scrolled(it, pageView?.movedByHand == true && !tab.loading && !access.isTouchExplorationEnabled)
+        }
+    }
+    /** From 0, in place, to 1, gone. */
+    val gone = remember { Animatable(0f) }
+    // Not under the finger: the page moves with them, which would look to it like a finger that moves back.
+    LaunchedEffect(hider.hidden, pageView?.touched) {
+        if (pageView?.touched != true) gone.animateTo(if (hider.hidden) 1f else 0f, tween(180))
+    }
+    var barHeights by remember { mutableStateOf(IntSize.Zero) }
+    var pull by remember { mutableFloatStateOf(0f) }
+
     Surface(Modifier.fillMaxSize()) {
-        Column(if (fullScreen) Modifier else Modifier.systemBarsPadding().imePadding()) {
-            if (!fullScreen) {
-                Row(
-                    swiping.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val searched = finding
-                    if (searched != null) FindBar(searched.session.finder, Modifier.weight(1f)) { finding = null }
-                    else AddressBar(
-                        tab, editing, pasted,
-                        onEditing = {
-                            editing = it
-                            pasted = null
-                        },
-                        onPaste = {
-                            copiedText(context, { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) {
-                                Address.link(it) != null
-                            }?.let { text ->
-                                val link = Address.link(text)
-                                if (link != null) browser.load(link)
-                                else {
-                                    pasted = text.trim().replace(Regex("\\s+"), " ")
-                                    editing = true
+        BetweenBars(
+            overlap, { gone.value }, { top, bottom -> barHeights = IntSize(top, bottom) },
+            modifier = if (fullScreen) Modifier else Modifier.systemBarsPadding().imePadding(),
+            top = {
+                if (!fullScreen) Surface {
+                    Row(
+                        swiping.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val searched = finding
+                        if (searched != null) FindBar(searched.session.finder, Modifier.weight(1f)) { finding = null }
+                        else AddressBar(
+                            tab, editing, pasted,
+                            onEditing = {
+                                editing = it
+                                pasted = null
+                            },
+                            onPaste = {
+                                copiedText(context, { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) {
+                                    Address.link(it) != null
+                                }?.let { text ->
+                                    val link = Address.link(text)
+                                    if (link != null) browser.load(link)
+                                    else {
+                                        pasted = text.trim().replace(Regex("\\s+"), " ")
+                                        editing = true
+                                    }
                                 }
-                            }
-                        },
-                        onStep = if (browser.tabs.size > 1) browser::step else null,
-                        Modifier.weight(1f),
-                    ) { typed ->
-                        Address.resolve(typed, browser.settings.searchAddress)?.let { browser.load(it) }
+                            },
+                            onStep = if (browser.tabs.size > 1) browser::step else null,
+                            Modifier.weight(1f),
+                        ) { typed ->
+                            Address.resolve(typed, browser.settings.searchAddress)?.let { browser.load(it) }
+                        }
+                        if (wide) actions()
                     }
-                    if (wide) actions()
                 }
-            }
+            },
+            bottom = {
+                if (!fullScreen) Surface {
+                    Column {
+                        // Not animated: the page would be laid out again for every frame.
+                        saving?.let { SavingBar(it, saver::cancel) }
+                        if (speech.active) {
+                            val reading = browser.readingTab
+                            PlayerBar(
+                                speech, player,
+                                // Only from another page: on this one there is nowhere to go.
+                                onOpenPage = reading?.takeIf { it !== tab }?.let { { browser.select(it) } },
+                                onNext = browser::skipToNext,
+                            )
+                        }
+                        // Typing needs the room more.
+                        if (!wide && !typing) {
+                            Row(
+                                swiping.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                content = actions,
+                            )
+                        }
+                    }
+                }
+            },
+            belowTop = {
+                Box(Modifier.fillMaxWidth(), Alignment.TopCenter) {
+                    if (browser.opening) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+                    else if (!fullScreen && tab?.loading == true && document == null) {
+                        LinearProgressIndicator(
+                            progress = { tab.progress / 100f }, Modifier.fillMaxWidth().height(3.dp),
+                            strokeCap = StrokeCap.Butt, gapSize = 0.dp, drawStopIndicator = {},
+                        )
+                    }
+                    if (pull > 0f) PullHint(pull)
+                    aimed?.let { TabStrip(browser.tabs, it) }
+                }
+            },
+            aboveBottom = {
+                if (!fullScreen) browser.closed?.let { UndoBar(it.tab, browser::undoClose, Modifier.padding(12.dp)) }
+            },
+        ) {
             Box(
-                Modifier.weight(1f).fillMaxWidth().strokes(
+                Modifier.fillMaxSize().strokes(
                     // The ends of a selection are dragged about in the same way.
                     enabled = { gestures.on && !selection.showing },
                     claims = { it in gestures.all },
@@ -309,9 +388,18 @@ fun BrowserScreen(
                         drawn = emptyList()
                         strokes?.let(gestures.all::get)?.let(::perform)
                     },
+                ).pullDown(
+                    canPull = {
+                        onPage && browser.settings.pullToReload && !fullScreen && !selection.showing && !tab.loading &&
+                            pageView?.canPull == true
+                    },
+                    onPull = { pull = it },
+                    onDone = { enough ->
+                        pull = 0f
+                        if (enough) tab?.session?.reload()
+                    },
                 )
             ) {
-                val document = tab?.document
                 if (document != null) {
                     ReaderView(document, browser.settings) { block, offset ->
                         // Tapping a sentence goes on from there, if this is what is being read.
@@ -323,42 +411,9 @@ fun BrowserScreen(
                         onSearch = { pasted = null; editing = true }, onVoice = { showVoice = true },
                     )
                 } else {
-                    Page(tab, selection)
-                }
-                if (!fullScreen) browser.closed?.let {
-                    UndoBar(it.tab, browser::undoClose, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+                    Page(tab, selection, if (overlap) barHeights else IntSize.Zero, { gone.value }) { pageView = it }
                 }
                 gestures.all[drawn]?.let { GestureHint(drawn, it, Modifier.align(Alignment.Center)) }
-                if (browser.opening) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
-                else if (!fullScreen && tab?.loading == true && document == null) {
-                    LinearProgressIndicator(
-                        progress = { tab.progress / 100f }, Modifier.fillMaxWidth().height(3.dp),
-                        strokeCap = StrokeCap.Butt, gapSize = 0.dp, drawStopIndicator = {},
-                    )
-                }
-                aimed?.let { TabStrip(browser.tabs, it) }
-            }
-            if (!fullScreen) {
-                // Not animated: the page would be laid out again for every frame.
-                saving?.let { SavingBar(it, saver::cancel) }
-                if (speech.active) {
-                    val reading = browser.readingTab
-                    PlayerBar(
-                        speech, player,
-                        // Only from another page: on this one there is nowhere to go.
-                        onOpenPage = reading?.takeIf { it !== tab }?.let { { browser.select(it) } },
-                        onNext = browser::skipToNext,
-                    )
-                }
-                // Typing needs the room more.
-                if (!wide && !typing) {
-                    Row(
-                        swiping.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        content = actions,
-                    )
-                }
             }
         }
     }
@@ -406,22 +461,40 @@ fun BrowserScreen(
     browser.recording?.let { RecordDialog(it, player, saver) { browser.recording = null } }
 }
 
+/** [bars] are the heights of what lies on the page, if anything does, and [gone] how far that is out of the way. */
 @Composable
-private fun Page(tab: Tab, selection: SelectionMenu) {
+private fun Page(tab: Tab, selection: SelectionMenu, bars: IntSize, gone: () -> Float, onView: (PageView?) -> Unit) {
     val background = MaterialTheme.colorScheme.background.toArgb()
+    var shown by remember { mutableStateOf<PageView?>(null) }
+    val height = bars.width + bars.height
+    LaunchedEffect(shown, height, tab) {
+        val view = shown ?: return@LaunchedEffect
+        // Keeps what the page fastens to the bottom of the screen above the bar.
+        snapshotFlow { (height * gone()).roundToInt() }.collect { view.setVerticalClipping(-it) }
+    }
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().offset { IntOffset(0, (bars.width * (1 - gone())).roundToInt()) },
         // Until a page draws, it would be a white flash in the dark theme.
-        factory = { context -> GeckoView(context).apply { coverUntilFirstPaint(background) } },
+        factory = { context ->
+            PageView(context).apply {
+                coverUntilFirstPaint(background)
+                shown = this
+                onView(this)
+            }
+        },
         update = { view ->
             if (view.session !== tab.session) {
                 view.releaseSession()
                 tab.session.selectionActionDelegate = selection
                 view.setSession(tab.session)
             }
+            view.setDynamicToolbarMaxHeight(height)
         },
         // The tab lives on; only its view goes.
-        onRelease = { it.releaseSession() },
+        onRelease = {
+            onView(null)
+            it.releaseSession()
+        },
     )
 }
 
@@ -437,12 +510,14 @@ private fun Actions(
     onVoice: () -> Unit,
     menu: @Composable () -> Unit,
 ) {
-    IconButton(onClick = { browser.back() }, enabled = browser.canGoBack) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-    }
-    IconButton(onClick = { tab?.session?.goForward() }, enabled = tab?.canGoForward == true) {
-        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward")
-    }
+    HistoryButton(
+        Icons.AutoMirrored.Filled.ArrowBack, "Back", browser.canGoBack, tab?.behind.orEmpty(),
+        browser::lookUpHistory, { browser.back() }, browser::goTo,
+    )
+    HistoryButton(
+        Icons.AutoMirrored.Filled.ArrowForward, "Forward", tab?.canGoForward == true, tab?.ahead.orEmpty(),
+        browser::lookUpHistory, { tab?.session?.goForward() }, browser::goTo,
+    )
     if (speed == null) {
         Button(
             onClick = { onListen(From.SCREEN) },

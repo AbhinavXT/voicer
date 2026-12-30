@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.voicer.backup.Backup
 import com.abhinavxt.voicer.browser.BrowseSettings
+import com.abhinavxt.voicer.browser.ClearAfter
 import com.abhinavxt.voicer.browser.Dns
 import com.abhinavxt.voicer.browser.Queued
 import com.abhinavxt.voicer.browser.SearchEngine
@@ -162,6 +163,23 @@ fun BrowsingSheet(settings: BrowseSettings, onBlockAds: (Boolean) -> Unit, onDns
                 "Block ads", "The list is part of the app, so nothing is sent anywhere to check it. Reload open pages after a change", settings.blockAds,
                 onBlockAds,
             )
+            Toggle("Hide the bars", "While a page is scrolled down. Scroll up a little to have them back", settings.hideBars, settings::hideBars)
+            Toggle("Pull down to reload", "From the top of a page", settings.pullToReload, settings::pullToReload)
+            Text(
+                "Close all tabs when you are away", Modifier.padding(top = 12.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                "Ends the private session with its cookies and sign-ins, once Voicer has been out of sight for this long. Not while " +
+                    "it reads aloud. Remembered sites and taught words stay.",
+                Modifier.padding(vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(ClearAfter.entries, key = { "clear ${it.name}" }) { time ->
+            Choice(time.label, "", time == settings.clearAfter) { settings.clearAfter(time) }
+        }
+        item {
             Text(
                 "Search with", Modifier.padding(top = 12.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,

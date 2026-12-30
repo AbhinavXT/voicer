@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -250,6 +251,19 @@ class Browser(
         session.navigationDelegate = Navigation(tab)
         session.progressDelegate = Progress(tab)
         session.promptDelegate = prompts
+        session.historyDelegate = object : GeckoSession.HistoryDelegate {
+            override fun onHistoryStateChange(session: GeckoSession, historyList: GeckoSession.HistoryDelegate.HistoryList) {
+                val at = historyList.currentIndex
+                val pages = historyList.mapIndexed { i, page -> Visited(i, page.uri, page.title) }
+                tab.behind = pages.take(at.coerceAtLeast(0)).asReversed()
+                tab.ahead = pages.drop(at + 1)
+            }
+        }
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                tab.scrollY = scrollY
+            }
+        }
         session.translationsSessionDelegate = object : TranslationsController.SessionTranslation.Delegate {
             override fun onTranslationStateChange(
                 session: GeckoSession, state: TranslationsController.SessionTranslation.TranslationState?,
@@ -345,6 +359,18 @@ class Browser(
             else -> return false
         }
         return true
+    }
+
+    /** Gecko tells of a tab's history only every few seconds, unless it is asked. It stays in memory. */
+    fun lookUpHistory() {
+        current?.session?.takeIf { it.isOpen }?.flushSessionState()
+    }
+
+    /** Straight to a page of the current tab's history. */
+    fun goTo(page: Visited) {
+        val tab = current ?: return
+        if (hasPageBehind(tab)) closeReader(tab)
+        tab.session.gotoHistoryIndex(page.at)
     }
 
     val canGoBack: Boolean
@@ -694,11 +720,15 @@ class Browser(
 
     // Downloads
 
+    /** How many downloads are on their way. */
+    val saving = MutableStateFlow(0)
+
     /** Leaves the private session behind: it is only ever saved where the user says. */
     fun saveDownload(to: Uri) {
         val wanted = download ?: return
         download = null
         notify("Saving ${wanted.name}")
+        saving.value++
         scope.launch(Dispatchers.IO) {
             val done = runCatching {
                 wanted.body.use { from ->
@@ -707,6 +737,7 @@ class Browser(
             }
             if (done.isFailure) runCatching { DocumentsContract.deleteDocument(context.contentResolver, to) }
             withContext(Dispatchers.Main) {
+                saving.value--
                 notify(if (done.isSuccess) "Saved ${wanted.name}" else "${wanted.name} could not be saved")
             }
         }
@@ -936,6 +967,7 @@ class Browser(
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
             tab.loading = false
+            session.flushSessionState()
             session.isPdfJs.accept({ tab.pdf = it == true }, {})
         }
 

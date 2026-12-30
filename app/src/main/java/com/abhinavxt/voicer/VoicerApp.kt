@@ -14,6 +14,7 @@ import com.abhinavxt.voicer.tts.NeuralTtsEngine
 import com.abhinavxt.voicer.tts.SherpaSynthesizer
 import com.abhinavxt.voicer.tts.SpeechPlayer
 import com.abhinavxt.voicer.tts.SpeechService
+import com.abhinavxt.voicer.tts.SpeechStatus
 import com.abhinavxt.voicer.tts.StoredVoiceSettings
 import com.abhinavxt.voicer.tts.SystemTtsEngine
 import com.abhinavxt.voicer.tts.VoiceSource
@@ -24,6 +25,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -101,6 +103,26 @@ class VoicerApp : Application() {
         )
     }
     val lock by lazy { AppLock(this) }
+    private val clearing = lazy {
+        fun busy() = player.state.value.status.let { it == SpeechStatus.PLAYING || it == SpeechStatus.LOADING } ||
+            saver.progress.value != null || browser.saving.value > 0
+        AutoClear(
+            this, { browsing.clearAfter.minutes }, ::busy,
+            clear = { browser.tabs.isNotEmpty().also { browser.closeEverything() } },
+            tell = { say("Voicer closed its tabs while you were away") },
+        ).also { clearing ->
+            scope.launch {
+                combine(player.state, saver.progress, browser.saving) { _, _, _ -> busy() }.distinctUntilChanged()
+                    .collect { clearing.onBusyChanged() }
+            }
+        }
+    }
+    val autoClear by clearing
+
+    /** If Android has ended the app since it was set, there is nothing left to clear. */
+    fun onClearAlarm() {
+        if (clearing.isInitialized()) autoClear.onAlarm()
+    }
 
     /** What was copied is to be read aloud, as soon as the app is in front and may see it. */
     var listenToCopied = false

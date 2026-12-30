@@ -16,6 +16,8 @@ class OpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as VoicerApp
+        // What is due to be closed must not take what is opened now with it.
+        app.autoClear.onShown()
         if (savedInstanceState == null) take(app, intent)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()

@@ -111,6 +111,10 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".ClearAlarm"
+            android:exported="false" />
+
         <service
             android:name=".tts.SpeechService"
             android:exported="false"

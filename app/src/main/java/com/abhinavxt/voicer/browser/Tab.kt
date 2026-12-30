@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import com.abhinavxt.voicer.document.OpenDocument
 import org.mozilla.geckoview.GeckoSession
 
+/** A page in a tab's own history, which goes with the tab. [at] is its place there. */
+class Visited(val at: Int, val url: String, val title: String)
+
 /** An open page. Exists only in memory. */
 class Tab(val id: Int, val session: GeckoSession, val openedBy: Tab?) {
     /** Blank on the start page. */
@@ -17,6 +20,11 @@ class Tab(val id: Int, val session: GeckoSession, val openedBy: Tab?) {
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var canGoForward by mutableStateOf(false)
+    /** The pages Back and Forward lead to, the nearest first. */
+    var behind by mutableStateOf(emptyList<Visited>())
+    var ahead by mutableStateOf(emptyList<Visited>())
+    /** How far the page is scrolled down, in its own pixels. */
+    var scrollY by mutableIntStateOf(0)
     var fullScreen by mutableStateOf(false)
 
     /** The page script of the document now shown, once it has loaded. */

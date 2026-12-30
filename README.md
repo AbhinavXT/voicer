@@ -18,6 +18,11 @@ An Android browser that is private by default and reads web pages aloud.
   a few seconds. Then it is gone for good. Closing the last tab ends the private session at once, without an undo.
 - **Hold for more.** Hold the address to paste, copy or share, and the tabs button for a new tab. What is copied is looked at only
   when you paste: a link opens, and anything else is shown to you before it goes to the search engine.
+  Hold Back or Forward for the pages of that tab, to go straight to one.
+- **Room for the page.** The bars go while you scroll down, and come back when you scroll up a little. While something is read
+  aloud they stay. Pull down from the top of a page to reload it. Both can be turned off under Settings, "Browsing".
+- **Closes tabs when you are away**, if you choose so there: the private session ends once Voicer has been out of sight for 5
+  minutes, 15 or an hour. Not while it reads aloud or saves something. Remembered sites and taught words stay.
 - **Themes.** The same as NovelForge's: light, dark or the phone's choice with an accent colour, twelve ready-made
   palettes such as Paper, Nord and AMOLED, or your own colours. Sites with a dark look follow it.
 - **Reads any page.** Tap Listen to hear it from what is on screen, or select text and choose
@@ -102,6 +107,7 @@ releasing, start it by hand under Actions: the APKs are then attached to the run
 | Text from files | `document/` |
 | Links, text and files from other apps | `OpenActivity.kt` |
 | Shortcuts and tiles | `Shortcuts.kt` |
+| Closing the tabs when away | `AutoClear.kt` |
 | Backup, and the format of its file | `backup/` |
 | Blocked hosts | `assets/reader/hosts.txt`, used by `block.js` |
 | Sentence queue, engines, media controls | `tts/` |

@@ -26,6 +26,14 @@ enum class Dns(val label: String, val detail: String, val address: String) {
     OWN("Your own", "Any server for DNS over HTTPS", ""),
 }
 
+/** How long after leaving the app its tabs are closed. The names are saved, so they must not change. */
+enum class ClearAfter(val label: String, val minutes: Int?) {
+    NEVER("Never", null),
+    MINUTES_5("After 5 minutes", 5),
+    MINUTES_15("After 15 minutes", 15),
+    HOUR("After an hour", 60),
+}
+
 /** How to browse. Like the voice settings, they say nothing about what was visited. */
 class BrowseSettings(private val prefs: SharedPreferences) {
     var search by mutableStateOf(SearchEngine.DUCKDUCKGO)
@@ -36,6 +44,13 @@ class BrowseSettings(private val prefs: SharedPreferences) {
         private set
     /** At the end of a page, read the one its "Next" link leads to. */
     var goOn by mutableStateOf(true)
+        private set
+    /** The bars go while a page is scrolled down. */
+    var hideBars by mutableStateOf(true)
+        private set
+    var pullToReload by mutableStateOf(true)
+        private set
+    var clearAfter by mutableStateOf(ClearAfter.NEVER)
         private set
     /** Of the text in the reader, relative to the usual. */
     var textSize by mutableFloatStateOf(1f)
@@ -56,6 +71,9 @@ class BrowseSettings(private val prefs: SharedPreferences) {
         ownSearch = prefs.getString("own_search", null).orEmpty()
         blockAds = prefs.getBoolean("block_ads", true)
         goOn = prefs.getBoolean("go_on", true)
+        hideBars = prefs.getBoolean("hide_bars", true)
+        pullToReload = prefs.getBoolean("pull_to_reload", true)
+        clearAfter = ClearAfter.entries.find { it.name == prefs.getString("clear_after", null) } ?: ClearAfter.NEVER
         textSize = prefs.getFloat("text_size", 1f)
         dns = Dns.entries.find { it.name == prefs.getString("dns", null) } ?: Dns.PHONE
         ownDns = prefs.getString("own_dns", null).orEmpty()
@@ -98,6 +116,21 @@ class BrowseSettings(private val prefs: SharedPreferences) {
     fun goOn(on: Boolean) {
         goOn = on
         prefs.edit().putBoolean("go_on", on).apply()
+    }
+
+    fun hideBars(on: Boolean) {
+        hideBars = on
+        prefs.edit().putBoolean("hide_bars", on).apply()
+    }
+
+    fun pullToReload(on: Boolean) {
+        pullToReload = on
+        prefs.edit().putBoolean("pull_to_reload", on).apply()
+    }
+
+    fun clearAfter(time: ClearAfter) {
+        clearAfter = time
+        prefs.edit().putString("clear_after", time.name).apply()
     }
 
     fun textSize(size: Float) {

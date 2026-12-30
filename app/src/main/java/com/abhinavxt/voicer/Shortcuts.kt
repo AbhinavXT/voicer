@@ -23,6 +23,8 @@ class ShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as VoicerApp
+        // What is due to be closed must not take what is opened now with it.
+        app.autoClear.onShown()
         if (savedInstanceState == null) when (Shortcut.entries.find { it.action == intent.action }) {
             Shortcut.NEW_TAB -> app.browser.newTab()
             Shortcut.LISTEN -> app.listenToCopied = true
